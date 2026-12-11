@@ -2,7 +2,7 @@ import { formBindingData, formProvider } from '@kit.FormKit';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CountdownEvent, daysToEvent, effectiveDate, categoryOption } from '../model/CountdownEvent';
+import { CountdownEvent, daysToEvent, effectiveDate, categoryOption, dateLabelOf } from '../model/CountdownEvent';
 
 const STORE_NAME = 'daysmatter_store';
 const KEY_FORM_IDS = 'form_ids';
@@ -108,6 +108,10 @@ export class CardSync {
   }
 
   private static dateLabel(item: CountdownEvent): string {
+    // 农历：显示农历文案（如"农历八月十五"），天数已由 daysText 表达
+    if (item.calendarType === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
+      return `${dateLabelOf(item)}${item.repeatYearly ? ' · 每年' : ''}`;
+    }
     const d = effectiveDate(item);
     if (item.repeatYearly) {
       return `每年 ${d.substring(5)}`;

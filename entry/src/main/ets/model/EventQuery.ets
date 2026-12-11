@@ -12,7 +12,9 @@ import {
   optionOf,
   elapsedDays,
   lastMilestone,
-  nextMilestone
+  nextMilestone,
+  dateLabelOf,
+  effectiveDate
 } from './CountdownEvent';
 
 export interface EventStats {
@@ -84,7 +86,13 @@ export function summaryText(events: CountdownEvent[]): string {
 export function dateLine(item: CountdownEvent, custom?: CategoryOption[]): string {
   const cats: CategoryOption[] = custom !== undefined ? custom : [];
   const cat = optionOf(item.category, cats).label;
-  let line = `${item.targetDate} · ${cat}`;
+  // 农历：显示农历文案 + 括号内的今年公历日期；公历：维持原样
+  let line = '';
+  if (item.calendarType === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
+    line = `${dateLabelOf(item)}（${effectiveDate(item)}） · ${cat}`;
+  } else {
+    line = `${item.targetDate} · ${cat}`;
+  }
   if (item.repeatYearly) {
     line += ' · 每年';
   }

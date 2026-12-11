@@ -57,16 +57,16 @@ export default function festivalTemplatesTest() {
       expect(d.getTime() - today0().getTime() <= 366 * 86400000).assertTrue();
     });
 
-    it('农历节日取对照表中第一个未来日期', 0, () => {
-      const t = findTemplate('chunjie');
+    it('农历节日取今天或之后的下一次日期（引擎动态计算）', 0, () => {
+      const t = findTemplate('chunjie'); // 农历正月初一
       const ds = templateTargetDate(t);
       const today = today0();
-      const expected = t.lunarDates.find((s: string) => new Date(s + 'T00:00:00').getTime() >= today.getTime());
-      if (expected !== undefined) {
-        expect(ds).assertEqual(expected);
-      } else {
-        expect(ds.substring(0, 5)).assertEqual('2029-');
-      }
+      expect(new Date(ds + 'T00:00:00').getTime() >= today.getTime()).assertTrue();
+      // 春节必定落在 1 月下旬至 2 月中旬
+      const md = ds.substring(5);
+      expect(md >= '01-21' && md <= '02-21').assertTrue();
+      expect(t.lunarMonth).assertEqual(1);
+      expect(t.lunarDay).assertEqual(1);
     });
 
     it('对照表耗尽后按最后已知月日推算 2029 年', 0, () => {

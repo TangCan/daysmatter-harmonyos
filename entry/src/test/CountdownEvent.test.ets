@@ -15,7 +15,8 @@ import {
   lastMilestone,
   milestoneProgress,
   workingDaysBetween,
-  unitBreakdown
+  unitBreakdown,
+  dateLabelOf
 } from '../main/ets/model/CountdownEvent';
 
 function today0(): Date {
@@ -162,6 +163,48 @@ export default function countdownEventTest() {
     it('elapsedDays 过去为正、未来为负', 0, () => {
       expect(elapsedDays(makeEvent(isoShift(-10), 'anniversary', false))).assertEqual(10);
       expect(elapsedDays(makeEvent(isoShift(10), 'anniversary', false))).assertEqual(-10);
+    });
+
+    it('农历生日：effectiveDate 返回今年或明年的农历对应公历日期', 0, () => {
+      const e = new CountdownEvent();
+      e.id = 'lunar-birthday';
+      e.name = '农历生日';
+      e.category = 'birthday';
+      e.repeatYearly = true;
+      e.calendarType = 1;
+      e.lunarMonth = 8;
+      e.lunarDay = 15;
+      e.targetDate = '1990-10-03'; // 参考出生公历日期
+      const eff = effectiveDate(e);
+      // 应落在今年的中秋或明年的中秋（公历 9-10 月）
+      expect(eff.length).assertEqual(10);
+      expect(daysToEvent(e) >= 0).assertTrue();
+    });
+
+    it('农历生日：dateLabelOf 显示农历文案', 0, () => {
+      const e = new CountdownEvent();
+      e.calendarType = 1;
+      e.lunarMonth = 8;
+      e.lunarDay = 15;
+      e.targetDate = '1990-10-03';
+      expect(dateLabelOf(e)).assertEqual('农历八月十五');
+    });
+
+    it('非农历事件 dateLabelOf 返回公历日期', 0, () => {
+      const e = makeEvent('2024-02-10', 'other', false);
+      expect(dateLabelOf(e)).assertEqual('2024-02-10');
+    });
+
+    it('fromJson 兼容旧数据：无农历字段按公历', 0, () => {
+      const old = new CountdownEvent();
+      old.id = 'x';
+      old.name = '旧事件';
+      old.targetDate = '2020-01-01';
+      const restored = CountdownEvent.fromJson(old);
+      expect(restored.calendarType).assertEqual(0);
+      expect(restored.lunarMonth).assertEqual(0);
+      expect(restored.lunarDay).assertEqual(0);
+      expect(restored.lunarIsLeap).assertFalse();
     });
   });
 

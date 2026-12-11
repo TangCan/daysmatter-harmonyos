@@ -38,6 +38,12 @@ import {
   todayMemories as pickTodayMemories
 } from '../model/EventQuery';
 import { DateSelection, stepSelection, calcDateRange } from '../model/DateStepper';
+import {
+  lunarToSolar,
+  monthDays as lunarMonthDays,
+  lunarMonthText,
+  lunarDayText
+} from '../model/LunarCalendar';
 import { EventStore } from '../common/EventStore';
 import {
   PIN_LENGTH,
@@ -62,6 +68,11 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 interface StepCellParam {
   label: string;
   value: number;
+}
+
+interface LunarCellParam {
+  display: string;
+  label: string;
 }
 
 interface ChipParam {
@@ -143,6 +154,11 @@ struct Index {
   @State selYear: number = new Date().getFullYear();
   @State selMonth: number = new Date().getMonth() + 1;
   @State selDay: number = new Date().getDate();
+  // 农历（v1.3.6）：0=公历 1=农历；农历生日按"只过第一个常规月"换算
+  @State formCalendar: number = 0;
+  @State selLunarYear: number = new Date().getFullYear() - 30;
+  @State selLunarMonth: number = 1;
+  @State selLunarDay: number = 1;
   private context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
   private privacyUrl: string = 'https://tangcan.github.io/daysmatter-harmonyos/privacy';
   private pinTimer: number = -1;
@@ -284,7 +300,9 @@ struct Index {
     if (name.length === 0) {
       return;
     }
-    const dateStr = formatDate(this.pickedDate);
+    // 农历：targetDate 存"出生年对应的公历日期"（供年龄/已过天数计算），
+    // 同时记录农历月日，effectiveDate 每年按农历换算下一次公历日期。
+    const dateStr = this.formCalendar === 1 ? this.resolveLunarTarget() : formatDate(this.pickedDate);
     const editing = this.editingId.length > 0;
     let savedId = '';
     // 记下旧提醒 id：编辑时需要先取消旧提醒再重新安排
@@ -308,6 +326,7 @@ struct Index {
         updated.repeatYearly = this.formRepeat;
         updated.remindMode = this.formRemind;
         updated.reminderId = 0;
+        this.applyCalendarFields(updated);
         return updated;
       });
     } else {
@@ -321,6 +340,7 @@ struct Index {
       e.remindMode = this.formRemind;
       e.pinned = false;
       e.createdAt = Date.now();
+      this.applyCalendarFields(e);
       savedId = e.id;
       this.events = this.events.concat(e);
     }
@@ -364,6 +384,8 @@ struct Index {
     this.formCategory = 'birthday';
     this.formRepeat = false;
     this.formRemind = 0;
+    this.formCalendar = 0;
+    this.resetLunarSelToToday();
     this.pickedDate = new Date();
     this.syncStepper();
     this.showPanel = true;
@@ -376,9 +398,25 @@ struct Index {
     this.formCategory = item.category;
     this.formRepeat = item.repeatYearly;
     this.formRemind = item.remindMode;
+    this.formCalendar = item.calendarType === 1 ? 1 : 0;
+    if (this.formCalendar === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
+      this.selLunarMonth = item.lunarMonth;
+      this.selLunarDay = item.lunarDay;
+      const y = Number(item.targetDate.substring(0, 4));
+      this.selLunarYear = Number.isNaN(y) || y < 1900 ? new Date().getFullYear() - 30 : y;
+    } else {
+      this.resetLunarSelToToday();
+    }
     this.pickedDate = new Date(item.targetDate + 'T00:00:00');
     this.syncStepper();
     this.showPanel = true;
+  }
+
+  /** 农历选择复位到"今天"对应的农历月日（作为农历模式默认值） */
+  resetLunarSelToToday(): void {
+    this.selLunarYear = new Date().getFullYear() - 30;
+    this.selLunarMonth = 1;
+    this.selLunarDay = 1;
   }
 
   // ---------- 日子详情：清单 + 里程碑 + 分享图 ----------
@@ -768,6 +806,22 @@ struct Index {
     this.formName = t.name;
     this.formCategory = t.category;
     this.formRepeat = t.repeatYearly;
+    // 农历节日模板：切到农历模式，记录农历月日，让之后每年按农历自动换算
+    if (t.lunarMonth !== undefined && t.lunarDay !== undefined && t.lunarMonth > 0) {
+      this.formCalendar = 1;
+      this.selLunarMonth = t.lunarMonth;
+      this.selLunarDay = t.lunarDay;
+      this.selLunarYear = new Date().getFullYear();
+      this.formRepeat = true;
+      const ds = templateTargetDate(t);
+      if (ds.length > 0) {
+        this.pickedDate = new Date(ds + 'T00:00:00');
+        this.syncStepper();
+      }
+      return;
+    }
+    // 公历 / 场景模板
+    this.formCalendar = 0;
     const ds = templateTargetDate(t);
     if (ds.length > 0) {
       this.pickedDate = new Date(ds + 'T00:00:00');
@@ -802,6 +856,110 @@ struct Index {
     this.selMonth = next.month;
     this.selDay = next.day;
     this.pickedDate = new Date(next.year, next.month - 1, next.day);
+  }
+
+  // ---------- 农历选择（v1.3.6） ----------
+  /**
+   * 农历步进：年 1900-2100；月 1-12 循环；日按该农历月实际天数循环（小月无三十）
+   */
+  stepLunar(label: string, delta: number): void {
+    if (label === '年') {
+      let y = this.selLunarYear + delta;
+      if (y < 1900) {
+        y = 1900;
+      }
+      if (y > 2100) {
+        y = 2100;
+      }
+      this.selLunarYear = y;
+      const maxD = lunarMonthDays(y, this.selLunarMonth);
+      if (maxD > 0 && this.selLunarDay > maxD) {
+        this.selLunarDay = maxD;
+      }
+      return;
+    }
+    if (label === '月') {
+      let m = this.selLunarMonth + delta;
+      if (m < 1) {
+        m = 12;
+      }
+      if (m > 12) {
+        m = 1;
+      }
+      this.selLunarMonth = m;
+      const maxD = lunarMonthDays(this.selLunarYear, m);
+      if (maxD > 0 && this.selLunarDay > maxD) {
+        this.selLunarDay = maxD;
+      }
+      return;
+    }
+    const maxD = lunarMonthDays(this.selLunarYear, this.selLunarMonth);
+    const limit = maxD > 0 ? maxD : 30;
+    let d = this.selLunarDay + delta;
+    if (d < 1) {
+      d = limit;
+    }
+    if (d > limit) {
+      d = 1;
+    }
+    this.selLunarDay = d;
+  }
+
+  /** 当前农历选择的农历文案，如「八月十五」 */
+  lunarSelLabel(): string {
+    return `农历${lunarMonthText(this.selLunarMonth)}月${lunarDayText(this.selLunarDay)}`;
+  }
+
+  /** 当前农历选择在本年（或下一次）对应的公历日期预览 */
+  lunarPreview(): string {
+    const now = new Date();
+    for (let year = now.getFullYear(); year <= now.getFullYear() + 1; year++) {
+      let d = this.selLunarDay;
+      const maxD = lunarMonthDays(year, this.selLunarMonth);
+      if (maxD > 0 && d > maxD) {
+        d = maxD;
+      }
+      const ds = lunarToSolar(year, this.selLunarMonth, d, false);
+      if (ds.length > 0 && new Date(ds + 'T00:00:00').getTime() >=
+        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) {
+        return `今年公历 ${ds}`;
+      }
+    }
+    return '';
+  }
+
+  /** 切换公历/农历：切到农历时默认按每年重复 */
+  switchCalendar(type: number): void {
+    this.formCalendar = type;
+    if (type === 1) {
+      this.formRepeat = true;
+    }
+  }
+
+  /** 保存时把农历选择换算成公历 targetDate（越界时退回当天） */
+  resolveLunarTarget(): string {
+    let d = this.selLunarDay;
+    const maxD = lunarMonthDays(this.selLunarYear, this.selLunarMonth);
+    if (maxD > 0 && d > maxD) {
+      d = maxD;
+    }
+    const ds = lunarToSolar(this.selLunarYear, this.selLunarMonth, d, false);
+    return ds.length > 0 ? ds : formatDate(this.pickedDate);
+  }
+
+  /** 把表单里的历法选择写入事件对象：农历事件记录农历月日，公历事件清零 */
+  applyCalendarFields(e: CountdownEvent): void {
+    if (this.formCalendar === 1) {
+      e.calendarType = 1;
+      e.lunarMonth = this.selLunarMonth;
+      e.lunarDay = this.selLunarDay;
+      e.lunarIsLeap = false;
+    } else {
+      e.calendarType = 0;
+      e.lunarMonth = 0;
+      e.lunarDay = 0;
+      e.lunarIsLeap = false;
+    }
   }
 
   build() {
@@ -1089,6 +1247,63 @@ struct Index {
   }
 
   @Builder
+  LunarStepCell($$: LunarCellParam) {
+    Column({ space: 4 }) {
+      Button('▲')
+        .width(64)
+        .height(30)
+        .fontSize(14)
+        .type(ButtonType.Normal)
+        .borderRadius(8)
+        .backgroundColor('#E8EAED')
+        .fontColor('#222222')
+        .onClick(() => {
+          this.stepLunar($$.label, 1);
+        })
+      Text($$.display)
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor('#1F2328')
+        .backgroundColor('#F1F3F5')
+        .borderRadius(8)
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .minFontSize(12)
+        .maxFontSize(16)
+      Button('▼')
+        .width(64)
+        .height(30)
+        .fontSize(14)
+        .type(ButtonType.Normal)
+        .borderRadius(8)
+        .backgroundColor('#E8EAED')
+        .fontColor('#222222')
+        .onClick(() => {
+          this.stepLunar($$.label, -1);
+        })
+    }
+  }
+
+  @Builder
+  LunarStepper() {
+    Column({ space: 6 }) {
+      Row({ space: 10 }) {
+        this.LunarStepCell({ display: `${this.selLunarYear} 年`, label: '年' })
+        this.LunarStepCell({ display: `${lunarMonthText(this.selLunarMonth)}月`, label: '月' })
+        this.LunarStepCell({ display: lunarDayText(this.selLunarDay), label: '日' })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      Text(`${this.lunarSelLabel()} · ${this.lunarPreview()}`)
+        .fontSize(12)
+        .fontColor('#2B6CB0')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   EditPanel() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column()
@@ -1193,7 +1408,41 @@ struct Index {
             .width('100%')
             .alignItems(VerticalAlign.Top)
 
-            this.DateStepper()
+            // 公历 / 农历 切换
+            Row() {
+              Text('历法')
+                .fontSize(13)
+                .fontColor('#666666')
+                .width(48)
+              Row({ space: 8 }) {
+                Text('公历')
+                  .fontSize(12)
+                  .fontColor(this.formCalendar === 0 ? '#FFFFFF' : '#333333')
+                  .backgroundColor(this.formCalendar === 0 ? '#2B6CB0' : '#F1F3F5')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .borderRadius(14)
+                  .onClick(() => {
+                    this.switchCalendar(0);
+                  })
+                Text('农历')
+                  .fontSize(12)
+                  .fontColor(this.formCalendar === 1 ? '#FFFFFF' : '#333333')
+                  .backgroundColor(this.formCalendar === 1 ? '#2B6CB0' : '#F1F3F5')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .borderRadius(14)
+                  .onClick(() => {
+                    this.switchCalendar(1);
+                  })
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+
+            if (this.formCalendar === 1) {
+              this.LunarStepper()
+            } else {
+              this.DateStepper()
+            }
 
             Row() {
               Column({ space: 2 }) {

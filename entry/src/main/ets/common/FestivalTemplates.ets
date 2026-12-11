@@ -1,10 +1,10 @@
 /**
  * 节日 / 场景模板库
  * - 固定公历节日：month/day 固定，每年重复
- * - 农历节日：无内置农历算法，内置 2026~2028 公历日期对照表（数据来源：多源交叉核实），
- *   超出对照表年份时退化为"按最后一个已知日期的月/日每年重复"（近似）
+ * - 农历节日：内置农历月/日 + LunarCalendar 换算引擎，动态计算每年公历日期（永不过期）
  * - 场景模板：仅填充名称/分类/重复开关，日期由用户自选
  */
+import { lunarBirthdayInYear } from '../model/LunarCalendar';
 
 export interface DayTemplate {
   key: string;
@@ -14,7 +14,9 @@ export interface DayTemplate {
   repeatYearly: boolean;
   month: number;           // 0 = 无固定日期（场景模板）
   day: number;
-  lunarDates: string[];    // 农历节日的未来公历日期表（yyyy-MM-dd 升序）
+  lunarDates: string[];    // 农历节日：保留字段兼容旧数据（已改由 lunarMonth/lunarDay 动态计算）
+  lunarMonth?: number;     // 农历节日的农历月（1-12）
+  lunarDay?: number;       // 农历节日的农历日（1-30）
 }
 
 export const DAY_TEMPLATES: DayTemplate[] = [
@@ -29,19 +31,19 @@ export const DAY_TEMPLATES: DayTemplate[] = [
   { key: 'pinganye', name: '平安夜', emoji: '🍎', category: 'festival', repeatYearly: true, month: 12, day: 24, lunarDates: [] },
   { key: 'shengdan', name: '圣诞节', emoji: '🎄', category: 'festival', repeatYearly: true, month: 12, day: 25, lunarDates: [] },
   { key: 'kuanyue', name: '跨年夜', emoji: '🎆', category: 'festival', repeatYearly: true, month: 12, day: 31, lunarDates: [] },
-  // ---------- 农历节日（2026~2028 公历对照） ----------
+  // ---------- 农历节日（农历月/日 + 引擎动态换算） ----------
   { key: 'chunjie', name: '春节', emoji: '🧧', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-02-17', '2027-02-06', '2028-01-26'] },
+    lunarDates: [], lunarMonth: 1, lunarDay: 1 },
   { key: 'yuanxiao', name: '元宵节', emoji: '🏮', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-03-03', '2027-02-20', '2028-02-09'] },
+    lunarDates: [], lunarMonth: 1, lunarDay: 15 },
   { key: 'duanwu', name: '端午节', emoji: '🥟', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-06-19', '2027-06-09', '2028-05-28'] },
+    lunarDates: [], lunarMonth: 5, lunarDay: 5 },
   { key: 'qixi', name: '七夕节', emoji: '💞', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-08-19', '2027-08-08', '2028-08-26'] },
+    lunarDates: [], lunarMonth: 7, lunarDay: 7 },
   { key: 'zhongqiu', name: '中秋节', emoji: '🥮', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-09-25', '2027-09-15', '2028-10-03'] },
+    lunarDates: [], lunarMonth: 8, lunarDay: 15 },
   { key: 'chongyang', name: '重阳节', emoji: '⛰️', category: 'festival', repeatYearly: true, month: 0, day: 0,
-    lunarDates: ['2026-10-18', '2027-10-08', '2028-10-26'] },
+    lunarDates: [], lunarMonth: 9, lunarDay: 9 },
   // ---------- 场景模板（日期自选） ----------
   { key: 'shengri', name: '生日', emoji: '🎂', category: 'birthday', repeatYearly: true, month: 0, day: 0, lunarDates: [] },
   { key: 'jinian', name: '纪念日', emoji: '💐', category: 'anniversary', repeatYearly: true, month: 0, day: 0, lunarDates: [] },
@@ -58,6 +60,21 @@ export const DAY_TEMPLATES: DayTemplate[] = [
  * - 场景模板：返回空串（保持用户当前选择的日期）
  */
 export function templateTargetDate(t: DayTemplate): string {
+  // 农历节日：用引擎动态计算今天或之后的下一次公历日期（永不过期）
+  if (t.lunarMonth !== undefined && t.lunarDay !== undefined && t.lunarMonth > 0) {
+    const today = new Date();
+    const today0 = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    for (let year = today.getFullYear(); year <= today.getFullYear() + 2; year++) {
+      const ds = lunarBirthdayInYear(t.lunarMonth, t.lunarDay, year);
+      if (ds.length === 0) {
+        continue;
+      }
+      if (new Date(ds + 'T00:00:00').getTime() >= today0) {
+        return ds;
+      }
+    }
+  }
+  // 兼容旧数据：仍带公历对照表的模板
   if (t.lunarDates.length > 0) {
     const today = new Date();
     const today0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -67,7 +84,6 @@ export function templateTargetDate(t: DayTemplate): string {
         return ds;
       }
     }
-    // 对照表年份耗尽：按最后一个已知日期的月/日近似（农历每年漂移，提示用户自行核对）
     const last = t.lunarDates[t.lunarDates.length - 1];
     const parts = last.split('-');
     return `2029-${parts[1]}-${parts[2]}`;

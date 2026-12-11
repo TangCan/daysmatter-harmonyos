@@ -1,6 +1,7 @@
 /**
  * 倒数日数据模型
  */
+import { lunarBirthdayInYear, lunarMonthText, lunarDayText } from './LunarCalendar';
 export interface CategoryOption {
   key: string;
   label: string;
@@ -115,6 +116,10 @@ export class CountdownEvent {
   reminderId: number = 0;  // 系统提醒代理分配的 id，0=未安排
   items: ChecklistItem[] = [];  // 事件准备清单（待办事项）
   background: string = '';      // 事件照片背景（应用沙箱内的绝对路径，空=无）
+  calendarType: number = 0;     // 0=公历（默认，兼容旧数据） 1=农历
+  lunarMonth: number = 0;       // 农历月 1-12（calendarType=1 时有效）
+  lunarDay: number = 0;         // 农历日 1-30
+  lunarIsLeap: boolean = false; // 出生农历日期是否落在闰月（生日场景仍按常规月过）
 
   static fromJson(obj: CountdownEvent): CountdownEvent {
     const e = new CountdownEvent();
@@ -135,6 +140,11 @@ export class CountdownEvent {
       });
     }
     e.background = obj.background !== undefined ? obj.background : '';
+    // 农历字段兼容旧数据：缺省按公历处理
+    e.calendarType = obj.calendarType === 1 ? 1 : 0;
+    e.lunarMonth = obj.lunarMonth !== undefined ? obj.lunarMonth : 0;
+    e.lunarDay = obj.lunarDay !== undefined ? obj.lunarDay : 0;
+    e.lunarIsLeap = obj.lunarIsLeap === true;
     return e;
   }
 }
@@ -165,6 +175,25 @@ export function formatDate(d: Date): string {
  * 例：生日 1990-05-20，今天 2026-10-01 → 返回 2027-05-20
  */
 export function effectiveDate(item: CountdownEvent): string {
+  // 农历事件：按农历月日找"今天或之后"的下一次公历日期
+  // 生日策略：只过第一个常规月（忽略闰月），小月无三十时退到廿九
+  if (item.calendarType === 1 && item.lunarMonth >= 1 && item.lunarMonth <= 12
+    && item.lunarDay >= 1 && item.lunarDay <= 30 && item.repeatYearly) {
+    const now = new Date();
+    const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    for (let year = now.getFullYear(); year <= now.getFullYear() + 2; year++) {
+      const ds = lunarBirthdayInYear(item.lunarMonth, item.lunarDay, year);
+      if (ds.length === 0) {
+        continue;
+      }
+      const t = new Date(ds + 'T00:00:00').getTime();
+      if (t >= today0) {
+        return ds;
+      }
+    }
+    // 极端越界兜底：沿用原公历目标日期
+    return item.targetDate;
+  }
   if (!item.repeatYearly) {
     return item.targetDate;
   }
@@ -184,6 +213,20 @@ export function effectiveDate(item: CountdownEvent): string {
     candidate = new Date(today.getFullYear() + 1, month - 1, day);
   }
   return formatDate(candidate);
+}
+
+/**
+ * 事件的日期展示文案：
+ * - 农历：如「农历八月十五」（含"今年"换算的公历日期由调用方另取 effectiveDate）
+ * - 公历：yyyy-MM-dd
+ */
+export function dateLabelOf(item: CountdownEvent): string {
+  if (item.calendarType === 1 && item.lunarMonth >= 1 && item.lunarMonth <= 12
+    && item.lunarDay >= 1 && item.lunarDay <= 30) {
+    const leap = item.lunarIsLeap ? '闰' : '';
+    return `农历${leap}${lunarMonthText(item.lunarMonth)}月${lunarDayText(item.lunarDay)}`;
+  }
+  return item.targetDate;
 }
 
 /**

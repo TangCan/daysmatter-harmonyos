@@ -1,0 +1,269 @@
+/**
+ * 农历历法引擎（v1.3.6 新增）
+ *
+ * 纯函数、零系统依赖，可在 node 单元测试环境直接运行。
+ * 数据：1900-2100 共 201 个 lunarInfo 位压缩整数（来源：solarlunar / calendar.js 经典表，
+ *       与 lunar-javascript 同源，多源交叉核实）。
+ *
+ * 位域结构（每年一个整数）：
+ *   bit 0-3   当年闰月月份（0=无闰月）
+ *   bit 4-15  正月至腊月的大小月（1=30天大月，0=29天小月，bit4=正月…bit15=腊月）
+ *   bit 16    闰月天数（1=30天，0=29天）
+ *
+ * 锚点：农历 1900 年正月初一 = 公历 1900-01-31。
+ *
+ * 生日场景约定：农历生日按"只过第一个常规月"处理——即使用户出生在闰月，
+ * 也统一在常规同月过生日（与本应用 effectiveDate 的策略一致）。
+ */
+
+const LUNAR_INFO: number[] = [
+  19416,19168,42352,21717,53856,55632,91476,22176,39632,21970,
+  19168,42422,42192,53840,119381,46400,54944,44450,38320,84343,
+  18800,42160,46261,27216,27968,109396,11104,38256,21234,18800,
+  25958,54432,59984,28309,23248,11104,100067,37600,116951,51536,
+  54432,120998,46416,22176,107956,9680,37584,53938,43344,46423,
+  27808,46416,86869,19872,42416,83315,21168,43432,59728,27296,
+  44710,43856,19296,43748,42352,21088,62051,55632,23383,22176,
+  38608,19925,19152,42192,54484,53840,54616,46400,46752,103846,
+  38320,18864,43380,42160,45690,27216,27968,44870,43872,38256,
+  19189,18800,25776,29859,59984,27480,21952,43872,38613,37600,
+  51552,55636,54432,55888,30034,22176,43959,9680,37584,51893,
+  43344,46240,47780,44368,21977,19360,42416,86390,21168,43312,
+  31060,27296,44368,23378,19296,42726,42208,53856,60005,54576,
+  23200,30371,38608,19415,19152,42192,118966,53840,54560,56645,
+  46496,22224,21938,18864,42359,42160,43600,111189,27936,44448,
+  84835,37744,18936,18800,25776,92326,59984,27424,108228,43744,
+  41696,53987,51552,54615,54432,55888,23893,22176,42704,21972,
+  21200,43448,43344,46240,46758,44368,21920,43940,42416,21168,
+  45683,26928,29495,27296,44368,84821,19296,42352,21732,53600,
+  59752,54560,55968,92838,22224,19168,43476,41680,53584,62034,
+  54560
+];
+
+const MIN_YEAR = 1900;
+const MAX_YEAR = 2100;
+const DAY_MS = 86400000;
+// 锚点：农历 1900 年正月初一（公历 1900-01-31）距 UTC Epoch 的天数
+const BASE_DAY = Date.UTC(1900, 0, 31) / DAY_MS;
+
+const CN_MONTHS: string[] = ['正', '二', '三', '四', '五', '六', '七', '八', '九', '十', '冬', '腊'];
+const CN_NUM: string[] = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+
+export interface LunarDate {
+  year: number;    // 农历年
+  month: number;   // 农历月 1-12（正数表示常规月）
+  day: number;     // 农历日 1-30
+  isLeap: boolean; // 是否闰月
+}
+
+/** 农历 y 年闰哪个月；0 表示无闰月 */
+export function leapMonth(y: number): number {
+  if (y < MIN_YEAR || y > MAX_YEAR) {
+    return 0;
+  }
+  return LUNAR_INFO[y - MIN_YEAR] & 0xf;
+}
+
+/** 农历 y 年闰月的天数；无闰月返回 0 */
+export function leapDays(y: number): number {
+  if (leapMonth(y) === 0) {
+    return 0;
+  }
+  return (LUNAR_INFO[y - MIN_YEAR] & 0x10000) !== 0 ? 30 : 29;
+}
+
+/** 农历 y 年 m 月（常规月）的天数；参数非法返回 -1 */
+export function monthDays(y: number, m: number): number {
+  if (y < MIN_YEAR || y > MAX_YEAR || m < 1 || m > 12) {
+    return -1;
+  }
+  return (LUNAR_INFO[y - MIN_YEAR] & (0x10000 >> m)) !== 0 ? 30 : 29;
+}
+
+/** 农历 y 年总天数 */
+export function lunarYearDays(y: number): number {
+  let sum = 348; // 12 个月 × 29 天基数
+  const info = LUNAR_INFO[y - MIN_YEAR];
+  for (let bit = 0x8000; bit > 0x8; bit >>= 1) {
+    sum += (info & bit) !== 0 ? 1 : 0;
+  }
+  return sum + leapDays(y);
+}
+
+/** 公历 y-m-d（本地日期）转农历；越界返回 null */
+export function solarToLunar(y: number, m: number, d: number): LunarDate | null {
+  if (y < MIN_YEAR || y > MAX_YEAR) {
+    return null;
+  }
+  const obj = new Date(y, m - 1, d);
+  // 校验回读，防止 2 月 30 日之类的溢出
+  if (obj.getFullYear() !== y || obj.getMonth() !== m - 1 || obj.getDate() !== d) {
+    return null;
+  }
+  const cy = obj.getFullYear();
+  const cm = obj.getMonth() + 1;
+  const cd = obj.getDate();
+  const targetDay = Date.UTC(cy, cm - 1, cd) / DAY_MS;
+  let offset = targetDay - BASE_DAY;
+  if (offset < 0) {
+    return null;
+  }
+
+  let i = MIN_YEAR;
+  let temp = 0;
+  for (; i <= MAX_YEAR && offset > 0; i++) {
+    temp = lunarYearDays(i);
+    offset -= temp;
+  }
+  if (offset < 0) {
+    offset += temp;
+    i--;
+  }
+  if (i > MAX_YEAR) {
+    return null;
+  }
+  const lunarYear = i;
+  const leap = leapMonth(lunarYear);
+
+  // 构造"月份序列"：常规月 1..12；若有闰月，在常规 leap 月之后插入一个闰月项。
+  // 例：闰二月 → [1月, 2月, 闰2月, 3月, ..., 12月]，逐月扣减 offset 即可定位，
+  // 避免传统写法里 isLeap 标志回退导致的 off-by-one。
+  const months: number[] = [];   // 月份（1-12）
+  const leapFlags: boolean[] = []; // 是否闰月
+  for (let mm = 1; mm <= 12; mm++) {
+    months.push(mm);
+    leapFlags.push(false);
+    if (leap > 0 && mm === leap) {
+      months.push(mm);
+      leapFlags.push(true);
+    }
+  }
+
+  let idx = 0;
+  let lastDays = 0;
+  while (idx < months.length && offset > 0) {
+    lastDays = leapFlags[idx] ? leapDays(lunarYear) : monthDays(lunarYear, months[idx]);
+    offset -= lastDays;
+    idx++;
+  }
+  if (offset < 0) {
+    // 多扣了一个月，回退
+    offset += lastDays;
+    idx--;
+  }
+  // idx 落在月份序列上的位置；越界保护
+  if (idx < 0) {
+    idx = 0;
+  }
+  if (idx >= months.length) {
+    idx = months.length - 1;
+  }
+  const lunarMonth = months[idx];
+  const isLeap = leapFlags[idx];
+  const lunarDay = Math.floor(offset) + 1;
+  const result: LunarDate = { year: lunarYear, month: lunarMonth, day: lunarDay, isLeap: isLeap };
+  return result;
+}
+
+/**
+ * 农历转公历，返回 yyyy-MM-dd；非法日期返回空串。
+ * isLeap=true 且该年该月非闰月时返回空串。
+ */
+export function lunarToSolar(y: number, m: number, d: number, isLeap: boolean): string {
+  if (y < MIN_YEAR || y > MAX_YEAR || m < 1 || m > 12 || d < 1 || d > 30) {
+    return '';
+  }
+  const leap = leapMonth(y);
+  if (isLeap && leap !== m) {
+    return '';
+  }
+  const days = isLeap ? leapDays(y) : monthDays(y, m);
+  if (d > days) {
+    return '';
+  }
+  // 1900 年正月初一之前、2100 年腊月之后的极限保护
+  if (y === MIN_YEAR && m === 1 && d < 31) {
+    return '';
+  }
+  if (y === MAX_YEAR && m === 12 && d > 1 && !isLeap) {
+    // 2100 年腊月只有初一在表内（后续年份未收录）
+    return '';
+  }
+
+  let offset = 0;
+  for (let i = MIN_YEAR; i < y; i++) {
+    offset += lunarYearDays(i);
+  }
+  let leapAdded = false;
+  for (let i = 1; i < m; i++) {
+    const lm = leapMonth(y);
+    if (!leapAdded && lm > 0 && lm <= i) {
+      offset += leapDays(y);
+      leapAdded = true;
+    }
+    offset += monthDays(y, i);
+  }
+  if (isLeap) {
+    offset += monthDays(y, m); // 跳过常规月，取闰月
+  }
+  const targetDay = BASE_DAY + offset + d - 1;
+  const date = new Date(targetDay * DAY_MS);
+  const sy = date.getUTCFullYear();
+  const sm = (date.getUTCMonth() + 1).toString().padStart(2, '0');
+  const sd = date.getUTCDate().toString().padStart(2, '0');
+  return `${sy}-${sm}-${sd}`;
+}
+
+/**
+ * 求某个农历月日在指定公历年份里对应的公历日期。
+ * 生日场景：只过"第一个常规月"（忽略闰月），若该农历日在该年该月不存在
+ * （如腊月三十遇到小月），退到该月最后一天。
+ */
+export function lunarBirthdayInYear(lunarMonthNum: number, lunarDayNum: number, solarYear: number): string {
+  if (solarYear < MIN_YEAR || solarYear > MAX_YEAR || lunarMonthNum < 1 || lunarMonthNum > 12) {
+    return '';
+  }
+  let day = lunarDayNum;
+  const maxDay = monthDays(solarYear, lunarMonthNum);
+  if (day > maxDay) {
+    day = maxDay; // 小月没有三十，退到廿九
+  }
+  return lunarToSolar(solarYear, lunarMonthNum, day, false);
+}
+
+/** 农历月中文：正/二/…/十/冬/腊 */
+export function lunarMonthText(m: number): string {
+  if (m < 1 || m > 12) {
+    return '';
+  }
+  return CN_MONTHS[m - 1];
+}
+
+/** 农历日中文：初一…初十、十一…十九、二十、廿一…廿九、三十 */
+export function lunarDayText(d: number): string {
+  if (d < 1 || d > 30) {
+    return '';
+  }
+  if (d === 10) {
+    return '初十';
+  }
+  if (d < 10) {
+    return `初${CN_NUM[d]}`;
+  }
+  if (d === 20) {
+    return '二十';
+  }
+  if (d < 20) {
+    return `十${CN_NUM[d - 10]}`;
+  }
+  if (d === 30) {
+    return '三十';
+  }
+  return `廿${CN_NUM[d - 20]}`;
+}
+
+/** 农历日期完整文案，如「正月初一」「闰六月初五」「八月十五」 */
+export function lunarDateText(ld: LunarDate): string {
+  const prefix = ld.isLeap ? '闰' : '';
+  return `${prefix}${lunarMonthText(ld.month)}月${lunarDayText(ld.day)}`;
+}

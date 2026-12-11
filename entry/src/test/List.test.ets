@@ -9,6 +9,7 @@ import reminderSchedulerTest from './ReminderScheduler.test';
 import dataBackupTest from './DataBackup.test';
 import historyTodayTest from './HistoryToday.test';
 import customCategoryTest from './CustomCategory.test';
+import lunarCalendarTest from './LunarCalendar.test';
 
 export default function testsuite() {
   countdownEventTest();
@@ -22,4 +23,5 @@ export default function testsuite() {
   dataBackupTest();
   historyTodayTest();
   customCategoryTest();
+  lunarCalendarTest();
 }
