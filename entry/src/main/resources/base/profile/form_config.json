@@ -12,7 +12,9 @@
       },
       "colorMode": "light",
       "isDefault": true,
-      "updateEnabled": false,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "00:01",
+      "updateDuration": 0,
       "defaultDimension": "2*2",
       "supportDimensions": [
         "2*2",

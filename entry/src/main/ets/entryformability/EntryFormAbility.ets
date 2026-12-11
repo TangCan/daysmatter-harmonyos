@@ -22,7 +22,9 @@ export default class EntryFormAbility extends FormExtensionAbility {
     let formId: string = '';
     let dimension: number = 2;
     if (parameters) {
-      formId = parameters['ohos.extra.param.key_form_identity'] as string;
+      // 修复：官方 key 用点号分隔（form.identity）。原先误写为下划线
+      // key_form_identity，导致 formId 恒为空、卡片从未登记，主应用无法推送更新。
+      formId = parameters['ohos.extra.param.key.form_identity'] as string;
       const dim = parameters['ohos.extra.param.key.form_dimension'] as number;
       if (dim !== undefined) {
         dimension = dim;
@@ -42,13 +44,43 @@ export default class EntryFormAbility extends FormExtensionAbility {
 
   onUpdateForm(formId: string): void {
     hilog.info(DOMAIN, TAG, 'onUpdateForm, formId=%{public}s', formId);
-    // 自愈：系统触发更新时主动推送最新数据
-    EventStore.load(this.context).then((events: CountdownEvent[]) => {
-      const binding = CardSync.buildPayload(events);
-      return formProvider.updateForm(formId, formBindingData.createFormBindingData(binding));
+    // 自愈：系统回调传入的 formId 是权威值。历史版本因 key 拼写错误
+    // （key_form_identity）导致旧卡片从未登记进 form_ids，这里补登记，
+    // 使主应用的主动推送（增删改事件后的 updateAllCards）也能覆盖旧卡片。
+    // 同时读出卡片尺寸用于设置 wide（宽卡片显示多条）。
+    this.healFormRegistration(formId).then((dim: number) => {
+      return EventStore.load(this.context).then((events: CountdownEvent[]) => {
+        const binding = CardSync.buildPayload(events);
+        binding['wide'] = dim >= 3 ? '1' : '0';
+        return formProvider.updateForm(formId, formBindingData.createFormBindingData(binding));
+      });
     }).catch((err: Error) => {
       hilog.error(DOMAIN, TAG, 'onUpdateForm push failed: %{public}s', err.message);
     });
+  }
+
+  /**
+   * 自愈登记：把系统回调传入的权威 formId 补进 form_ids，并读取/推断卡片尺寸。
+   * 任何异常都吞掉并降级为默认尺寸 2，确保不会阻断卡片数据推送。
+   */
+  private async healFormRegistration(formId: string): Promise<number> {
+    let dim: number = 2;
+    try {
+      const pref = await preferences.getPreferences(this.context.getApplicationContext(), STORE_NAME);
+      const raw = await pref.get(KEY_FORM_IDS, '[]') as string;
+      const ids: string[] = JSON.parse(raw) as string[];
+      if (!ids.includes(formId)) {
+        ids.push(formId);
+        await pref.put(KEY_FORM_IDS, JSON.stringify(ids));
+      }
+      const rawDims = await pref.get(KEY_FORM_DIMS, '{}') as string;
+      const dims = JSON.parse(rawDims) as Record<string, number>;
+      dim = dims[formId] !== undefined ? dims[formId] : 2;
+      await pref.flush();
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'healFormRegistration failed: %{public}s', (err as Error).message);
+    }
+    return dim;
   }
 
   onRemoveForm(formId: string): void {
