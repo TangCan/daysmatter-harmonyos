@@ -101,10 +101,10 @@ export default function lunarCalendarTest() {
       expect(leapMonth(2101)).assertEqual(0);
       // 闰月传参与该年真实闰月不符 → 空串
       expect(lunarToSolar(2024, 2, 1, true)).assertEqual('');
-      // 1900 年正月初一之前的极限保护
+      // 1900 年正月只有 29 天 → 三十越界
       expect(lunarToSolar(1900, 1, 30, false)).assertEqual('');
-      // 2100 年腊月非初一 → 空串
-      expect(lunarToSolar(2100, 12, 2, false)).assertEqual('');
+      // 2100 年腊月可正常换算（结果落在公历 2101 年 1 月）
+      expect(lunarToSolar(2100, 12, 2, false)).assertEqual('2101-01-01');
       // 日期超过该月天数 → 空串
       expect(lunarToSolar(2024, 1, 31, false)).assertEqual('');
       // 参数越界的月份 / 日期

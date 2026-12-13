@@ -181,14 +181,8 @@ export function lunarToSolar(y: number, m: number, d: number, isLeap: boolean): 
   if (d > days) {
     return '';
   }
-  // 1900 年正月初一之前、2100 年腊月之后的极限保护
-  if (y === MIN_YEAR && m === 1 && d < 31) {
-    return '';
-  }
-  if (y === MAX_YEAR && m === 12 && d > 1 && !isLeap) {
-    // 2100 年腊月只有初一在表内（后续年份未收录）
-    return '';
-  }
+  // 说明：1900 年正月初一即数据表锚点（公历 1900-01-31），
+  // 2100 年腊月也在表内，两个边界都按正常换算返回，不再做额外屏蔽。
 
   let offset = 0;
   for (let i = MIN_YEAR; i < y; i++) {

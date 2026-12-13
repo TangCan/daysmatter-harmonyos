@@ -1,0 +1,261 @@
+/**
+ * 静态检查：针对无法用纯函数单测覆盖的"配置/装配类"回归点
+ *
+ * 这些检查的价值在于防住"今天踩过的坑"再次出现，例如：
+ * - 卡片 formId 的 key 拼错（key_form_identity）
+ * - form_config.json 关掉定时刷新（updateEnabled=false）
+ * - 忘了升版本号就打包上传
+ * - 页面写了但没在 main_pages.json 注册
+ */
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '../..');
+
+function read(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+function exists(rel) {
+  return fs.existsSync(path.join(ROOT, rel));
+}
+
+function walk(dir, acc) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      walk(full, acc);
+    } else {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
+
+/** 去掉注释，避免"说明文字里提到旧写法"被误判为代码回归 */
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+/** 取 app.json5 中的 versionCode / versionName / bundleName */
+function appInfo() {
+  const src = read('AppScope/app.json5');
+  const code = /"versionCode"\s*:\s*(\d+)/.exec(src);
+  const name = /"versionName"\s*:\s*"([^"]+)"/.exec(src);
+  const bundle = /"bundleName"\s*:\s*"([^"]+)"/.exec(src);
+  return {
+    versionCode: code ? Number(code[1]) : NaN,
+    versionName: name ? name[1] : '',
+    bundleName: bundle ? bundle[1] : ''
+  };
+}
+
+const CHECKS = [
+  {
+    id: 'app-version',
+    name: '版本号合法且高于已提交版本',
+    run(ctx) {
+      const info = appInfo();
+      const problems = [];
+      if (!/^\d+\.\d+\.\d+$/.test(info.versionName)) {
+        problems.push(`versionName 格式不合法：${info.versionName || '(空)'}`);
+      }
+      if (!Number.isInteger(info.versionCode) || info.versionCode <= 0) {
+        problems.push(`versionCode 不合法：${info.versionCode}`);
+      }
+      const base = JSON.parse(read('tools/regression/baseline.json'));
+      if (info.versionCode < base.minVersionCode) {
+        problems.push(`versionCode ${info.versionCode} 低于基线 ${base.minVersionCode}`);
+      }
+      if (ctx.release && base.lastSubmitted && info.versionCode <= base.lastSubmitted.versionCode) {
+        problems.push(
+          `当前 versionCode ${info.versionCode} 未高于已上传版本 ` +
+          `${base.lastSubmitted.versionName}(${base.lastSubmitted.versionCode})，必须先升版本号`
+        );
+      }
+      return problems.length === 0
+        ? { ok: true, detail: `${info.versionName} / ${info.versionCode}` }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'bundle-name',
+    name: '包名与上架应用一致',
+    run() {
+      const info = appInfo();
+      const expect = 'com.richardtang.daysmatter';
+      return info.bundleName === expect
+        ? { ok: true, detail: info.bundleName }
+        : { ok: false, detail: `包名为 ${info.bundleName}，期望 ${expect}` };
+    }
+  },
+  {
+    id: 'pages-registered',
+    name: '页面均已在 main_pages.json 注册',
+    run() {
+      const pagesDir = path.join(ROOT, 'entry/src/main/ets/pages');
+      const files = fs.readdirSync(pagesDir).filter((f) => f.endsWith('.ets'));
+      const cfg = JSON.parse(read('entry/src/main/resources/base/profile/main_pages.json'));
+      const registered = new Set((cfg.src || []).map((s) => s.replace(/\.ets$/, '')));
+      const missing = files
+        .map((f) => 'pages/' + f.replace(/\.ets$/, ''))
+        .filter((p) => !registered.has(p));
+      return missing.length === 0
+        ? { ok: true, detail: `${files.length} 个页面已注册` }
+        : { ok: false, detail: '未注册：' + missing.join(', ') };
+    }
+  },
+  {
+    id: 'no-console-log',
+    name: '主代码无 console.log 调试残留',
+    run() {
+      const files = walk(path.join(ROOT, 'entry/src/main/ets'), []).filter((f) => f.endsWith('.ets'));
+      const hits = [];
+      for (const f of files) {
+        const text = fs.readFileSync(f, 'utf8');
+        if (/console\.(log|debug)\(/.test(text)) {
+          hits.push(path.relative(ROOT, f));
+        }
+      }
+      return hits.length === 0
+        ? { ok: true, detail: `扫描 ${files.length} 个文件，无残留` }
+        : { ok: false, detail: '存在调试输出：' + hits.join(', ') };
+    }
+  },
+  {
+    id: 'lunar-table',
+    name: '农历数据表完整（1900-2100，201 项）',
+    run() {
+      const src = read('entry/src/main/ets/model/LunarCalendar.ets');
+      const m = /const LUNAR_INFO: number\[\] = \[([\s\S]*?)\];/.exec(src);
+      if (!m) {
+        return { ok: false, detail: '未找到 LUNAR_INFO 数据表' };
+      }
+      const values = m[1].split(/[,\s]+/).filter((s) => /^\d+$/.test(s)).map(Number);
+      if (values.length !== 201) {
+        return { ok: false, detail: `数据表长度 ${values.length}，期望 201` };
+      }
+      if (values[0] !== 19416) {
+        return { ok: false, detail: `1900 年首值 ${values[0]}，期望 19416` };
+      }
+      if (values.some((v) => !Number.isInteger(v) || v <= 0)) {
+        return { ok: false, detail: '数据表存在非法值' };
+      }
+      return { ok: true, detail: '201 项，首值 19416' };
+    }
+  },
+  {
+    id: 'festival-no-hardcode',
+    name: '农历节日不再写死年份对照表',
+    run() {
+      const src = read('entry/src/main/ets/common/FestivalTemplates.ets');
+      const bad = ['2026-02-17', '2026-09-25', '2027-02-06'].filter((d) => src.indexOf(d) >= 0);
+      return bad.length === 0
+        ? { ok: true, detail: '按农历算法换算' }
+        : { ok: false, detail: '仍有写死的农历节日日期：' + bad.join(', ') };
+    }
+  },
+  {
+    id: 'form-config-refresh',
+    name: '卡片已开启每日定点刷新',
+    run() {
+      const cfg = JSON.parse(read('entry/src/main/resources/base/profile/form_config.json'));
+      const form = (cfg.forms || [])[0] || {};
+      const problems = [];
+      if (form.updateEnabled !== true) {
+        problems.push('updateEnabled 不为 true，卡片不会自动刷新');
+      }
+      if (typeof form.scheduledUpdateTime !== 'string' || !/^\d{2}:\d{2}$/.test(form.scheduledUpdateTime)) {
+        problems.push('scheduledUpdateTime 缺失或格式错误');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: `updateEnabled=true @ ${form.scheduledUpdateTime}` }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'form-dimensions',
+    name: '卡片尺寸包含 2*2 与 2*4',
+    run() {
+      const cfg = JSON.parse(read('entry/src/main/resources/base/profile/form_config.json'));
+      const form = (cfg.forms || [])[0] || {};
+      const dims = form.supportDimensions || [];
+      const missing = ['2*2', '2*4'].filter((d) => dims.indexOf(d) < 0);
+      if (missing.length > 0) {
+        return { ok: false, detail: '缺少尺寸：' + missing.join(', ') };
+      }
+      if (dims.indexOf(form.defaultDimension) < 0) {
+        return { ok: false, detail: `默认尺寸 ${form.defaultDimension} 不在支持列表内` };
+      }
+      return { ok: true, detail: dims.join(' / ') };
+    }
+  },
+  {
+    id: 'form-id-key',
+    name: '卡片 formId 使用官方 key（防止拼错复活）',
+    run() {
+      const src = stripComments(read('entry/src/main/ets/entryformability/EntryFormAbility.ets'));
+      if (src.indexOf('key_form_identity') >= 0) {
+        return { ok: false, detail: '出现错误拼写 key_form_identity，formId 会取到空值' };
+      }
+      if (src.indexOf('ohos.extra.param.key.form_identity') < 0) {
+        return { ok: false, detail: '未使用官方 key ohos.extra.param.key.form_identity' };
+      }
+      return { ok: true, detail: 'key.form_identity 正确' };
+    }
+  },
+  {
+    id: 'card-self-heal',
+    name: '卡片更新带自愈登记（旧卡片可恢复推送）',
+    run() {
+      const src = read('entry/src/main/ets/entryformability/EntryFormAbility.ets');
+      const problems = [];
+      if (src.indexOf('onUpdateForm') < 0) {
+        problems.push('缺少 onUpdateForm');
+      }
+      if (!/heal|registerFormId/.test(src)) {
+        problems.push('onUpdateForm 未做 formId 补登记（旧卡片升级后可能仍不刷新）');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '含自愈登记' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'permission-reminder',
+    name: '提醒所需权限已声明',
+    run() {
+      const src = read('entry/src/main/module.json5');
+      return src.indexOf('ohos.permission.PUBLISH_AGENT_REMINDER') >= 0
+        ? { ok: true, detail: 'PUBLISH_AGENT_REMINDER 已声明' }
+        : { ok: false, detail: '缺少 PUBLISH_AGENT_REMINDER 权限' };
+    }
+  },
+  {
+    id: 'release-artifact',
+    name: '发布产物存在且命名字版本号',
+    run(ctx) {
+      if (!ctx.release) {
+        return { ok: true, detail: '（非发布模式跳过）', skipped: true };
+      }
+      const info = appInfo();
+      const app = `releases/记得那天-${info.versionName}-signed.app`;
+      const hap = `releases/记得那天-${info.versionName}-signed.hap`;
+      if (!exists(app)) {
+        return { ok: false, detail: `缺少签名包 ${app}` };
+      }
+      if (!exists(hap)) {
+        return { ok: false, detail: `缺少测试包 ${hap}` };
+      }
+      const size = fs.statSync(path.join(ROOT, app)).size;
+      if (size < 50 * 1024) {
+        return { ok: false, detail: `签名包体积异常：${size} 字节` };
+      }
+      return { ok: true, detail: `${app}（${Math.round(size / 1024)}KB）` };
+    }
+  }
+];
+
+module.exports = { CHECKS, appInfo };

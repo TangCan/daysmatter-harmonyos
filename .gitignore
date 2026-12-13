@@ -17,3 +17,5 @@ releases/
 *.hap
 /.coverage
 /tools/coverage/runner.test.js
+
+/.regression

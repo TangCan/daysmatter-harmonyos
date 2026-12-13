@@ -10,6 +10,7 @@ import dataBackupTest from './DataBackup.test';
 import historyTodayTest from './HistoryToday.test';
 import customCategoryTest from './CustomCategory.test';
 import lunarCalendarTest from './LunarCalendar.test';
+import edgeCaseTest from './EdgeCase.test';
 
 export default function testsuite() {
   countdownEventTest();
@@ -24,4 +25,5 @@ export default function testsuite() {
   historyTodayTest();
   customCategoryTest();
   lunarCalendarTest();
+  edgeCaseTest();
 }

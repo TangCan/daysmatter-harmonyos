@@ -14,7 +14,7 @@ class AssertionError extends Error {
 const root = { name: '(root)', tests: [], suites: [], beforeAll: [], afterAll: [], beforeEach: [], afterEach: [], parent: null };
 let current = root;
 
-const result = { passed: 0, failed: 0, failures: [], skipped: 0 };
+const result = { passed: 0, failed: 0, failures: [], skipped: 0, records: [] };
 
 function describe(name, fn) {
   const suite = { name, tests: [], suites: [], beforeAll: [], afterAll: [], beforeEach: [], afterEach: [], parent: current };
@@ -78,9 +78,12 @@ async function runSuite(suite) {
       }
       await t.body();
       result.passed++;
+      result.records.push({ suite: suitePath(suite), name: t.name, ok: true });
     } catch (e) {
       result.failed++;
       result.failures.push({ suite: suitePath(suite), name: t.name, error: e });
+      result.records.push({ suite: suitePath(suite), name: t.name, ok: false,
+        message: e && e.message ? e.message : String(e) });
     } finally {
       for (const s of chain.slice().reverse()) {
         for (const hook of s.afterEach) {
