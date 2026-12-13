@@ -10,6 +10,9 @@ import {
   lunarMonthText,
   lunarDayText,
   lunarDateText,
+  lunarSelectionToSolar,
+  lunarSelectionFromSolar,
+  stepLunarSelection,
   LunarDate
 } from '../main/ets/model/LunarCalendar';
 
@@ -164,6 +167,107 @@ export default function lunarCalendarTest() {
       expect(lunarDateText(normal)).assertEqual('八月十五');
       const leap: LunarDate = { year: 2023, month: 2, day: 1, isLeap: true };
       expect(lunarDateText(leap)).assertEqual('闰二月初一');
+    });
+  });
+
+  // 界面步进器逻辑：切换不跳变、不能选无效日期
+  describe('LunarCalendar.selection', () => {
+    it('公历 → 农历 → 公历：同一天，切换不跳变', 0, () => {
+      const days = ['2026-12-13', '2026-01-05', '2026-02-17', '2027-09-15', '1990-10-03'];
+      for (const ds of days) {
+        const y = Number(ds.substring(0, 4));
+        const m = Number(ds.substring(5, 7));
+        const d = Number(ds.substring(8, 10));
+        const sel = lunarSelectionFromSolar(y, m, d);
+        expect(sel !== null).assertTrue();
+        if (sel !== null) {
+          expect(lunarSelectionToSolar(sel)).assertEqual(ds);
+        }
+      }
+    });
+
+    it('非法农历选择返回空串', 0, () => {
+      expect(lunarSelectionToSolar({ year: 2024, month: 0, day: 1 })).assertEqual('');
+      expect(lunarSelectionToSolar({ year: 2024, month: 8, day: 0 })).assertEqual('');
+      expect(lunarSelectionToSolar({ year: 1800, month: 8, day: 1 })).assertEqual('');
+      expect(lunarSelectionFromSolar(1800, 1, 1) === null).assertTrue();
+    });
+
+    it('小月无三十：选三十退到廿九但仍可保存', 0, () => {
+      // 找一个只有 29 天的农历月
+      let shortYear = 2024;
+      let shortMonth = 1;
+      for (let y = 2024; y <= 2026; y++) {
+        for (let m = 1; m <= 12; m++) {
+          if (monthDays(y, m) === 29) {
+            shortYear = y;
+            shortMonth = m;
+            break;
+          }
+        }
+      }
+      const ds = lunarSelectionToSolar({ year: shortYear, month: shortMonth, day: 30 });
+      expect(ds.length).assertEqual(10);
+      const back = lunarSelectionFromSolar(Number(ds.substring(0, 4)),
+        Number(ds.substring(5, 7)), Number(ds.substring(8, 10)));
+      expect(back !== null).assertTrue();
+      if (back !== null) {
+        expect(back.day).assertEqual(29);
+      }
+    });
+
+    it('每月重复：年份可往前（出生年），但不能晚于今年太多', 0, () => {
+      const today = new Date(2026, 11, 13);
+      const down = stepLunarSelection({ year: 2026, month: 8, day: 15 }, '年', -1, true, today);
+      expect(down !== null && down !== undefined).assertTrue();
+      if (down !== undefined) {
+        expect(down.year).assertEqual(2025);
+      }
+      const up = stepLunarSelection({ year: 2026, month: 8, day: 15 }, '年', 5, true, today);
+      expect(up === undefined).assertTrue();
+      const tooEarly = stepLunarSelection({ year: 1900, month: 8, day: 15 }, '年', -1, true, today);
+      expect(tooEarly === undefined).assertTrue();
+    });
+
+    it('不重复：早于今天的农历日期不能选', 0, () => {
+      const today = new Date(2026, 11, 13);
+      const past = stepLunarSelection({ year: 2026, month: 8, day: 15 }, '年', -1, false, today);
+      expect(past === undefined).assertTrue();
+      const future = stepLunarSelection({ year: 2027, month: 1, day: 1 }, '月', -1, false, today);
+      expect(future !== undefined).assertTrue();
+    });
+
+    it('月步进跨年：腊月 → 正月，年份 +1', 0, () => {
+      const today = new Date(2026, 11, 13);
+      const next = stepLunarSelection({ year: 2025, month: 12, day: 1 }, '月', 1, true, today);
+      expect(next !== undefined).assertTrue();
+      if (next !== undefined) {
+        expect(next.month).assertEqual(1);
+        expect(next.year).assertEqual(2026);
+      }
+      const prev = stepLunarSelection({ year: 2026, month: 1, day: 1 }, '月', -1, true, today);
+      expect(prev !== undefined).assertTrue();
+      if (prev !== undefined) {
+        expect(prev.month).assertEqual(12);
+        expect(prev.year).assertEqual(2025);
+      }
+    });
+
+    it('日步进跨月：月末 → 初一并进位；月初回退到上月末日', 0, () => {
+      const today = new Date(2026, 11, 13);
+      const maxD = monthDays(2024, 8);
+      const fwd = stepLunarSelection({ year: 2024, month: 8, day: maxD }, '日', 1, true, today);
+      expect(fwd !== undefined).assertTrue();
+      if (fwd !== undefined) {
+        expect(fwd.day).assertEqual(1);
+        expect(fwd.month).assertEqual(9);
+      }
+      const back = stepLunarSelection({ year: 2024, month: 9, day: 1 }, '日', -1, true, today);
+      expect(back !== undefined).assertTrue();
+      if (back !== undefined) {
+        expect(back.month).assertEqual(8);
+        expect(back.day).assertEqual(monthDays(2024, 8));
+      }
     });
   });
 }

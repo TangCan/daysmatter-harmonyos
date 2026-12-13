@@ -39,10 +39,13 @@ import {
 } from '../model/EventQuery';
 import { DateSelection, stepSelection, calcDateRange } from '../model/DateStepper';
 import {
-  lunarToSolar,
-  monthDays as lunarMonthDays,
   lunarMonthText,
-  lunarDayText
+  lunarDayText,
+  lunarBirthdayInYear,
+  lunarSelectionToSolar,
+  lunarSelectionFromSolar,
+  stepLunarSelection,
+  LunarSelection
 } from '../model/LunarCalendar';
 import { EventStore } from '../common/EventStore';
 import {
@@ -303,6 +306,15 @@ struct Index {
     // 农历：targetDate 存"出生年对应的公历日期"（供年龄/已过天数计算），
     // 同时记录农历月日，effectiveDate 每年按农历换算下一次公历日期。
     const dateStr = this.formCalendar === 1 ? this.resolveLunarTarget() : formatDate(this.pickedDate);
+    // 双保险：不重复的农历日期必须今天或之后
+    if (this.formCalendar === 1 && !this.formRepeat) {
+      const now = new Date();
+      const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      if (new Date(dateStr + 'T00:00:00').getTime() < today0) {
+        this.getUIContext().getPromptAction().showToast({ message: '农历日期不能早于今天，或打开「每年重复」' });
+        return;
+      }
+    }
     const editing = this.editingId.length > 0;
     let savedId = '';
     // 记下旧提醒 id：编辑时需要先取消旧提醒再重新安排
@@ -400,10 +412,11 @@ struct Index {
     this.formRemind = item.remindMode;
     this.formCalendar = item.calendarType === 1 ? 1 : 0;
     if (this.formCalendar === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
+      const bornLunar = lunarSelectionFromSolar(Number(item.targetDate.substring(0, 4)),
+        Number(item.targetDate.substring(5, 7)), Number(item.targetDate.substring(8, 10)));
+      this.selLunarYear = bornLunar !== null ? bornLunar.year : new Date().getFullYear();
       this.selLunarMonth = item.lunarMonth;
       this.selLunarDay = item.lunarDay;
-      const y = Number(item.targetDate.substring(0, 4));
-      this.selLunarYear = Number.isNaN(y) || y < 1900 ? new Date().getFullYear() - 30 : y;
     } else {
       this.resetLunarSelToToday();
     }
@@ -412,11 +425,17 @@ struct Index {
     this.showPanel = true;
   }
 
-  /** 农历选择复位到"今天"对应的农历月日（作为农历模式默认值） */
+  /** 农历选择复位到"今天"对应的农历月日（农历模式默认值，与已选公历一致） */
   resetLunarSelToToday(): void {
-    this.selLunarYear = new Date().getFullYear() - 30;
-    this.selLunarMonth = 1;
-    this.selLunarDay = 1;
+    const today = new Date();
+    const sel = lunarSelectionFromSolar(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    if (sel !== null) {
+      this.applyLunarSel(sel);
+    } else {
+      this.selLunarYear = today.getFullYear();
+      this.selLunarMonth = 1;
+      this.selLunarDay = 1;
+    }
   }
 
   // ---------- 日子详情：清单 + 里程碑 + 分享图 ----------
@@ -811,13 +830,17 @@ struct Index {
       this.formCalendar = 1;
       this.selLunarMonth = t.lunarMonth;
       this.selLunarDay = t.lunarDay;
-      this.selLunarYear = new Date().getFullYear();
-      this.formRepeat = true;
       const ds = templateTargetDate(t);
       if (ds.length > 0) {
         this.pickedDate = new Date(ds + 'T00:00:00');
         this.syncStepper();
+        const sel = lunarSelectionFromSolar(this.pickedDate.getFullYear(),
+          this.pickedDate.getMonth() + 1, this.pickedDate.getDate());
+        this.selLunarYear = sel !== null ? sel.year : new Date().getFullYear();
+      } else {
+        this.selLunarYear = new Date().getFullYear();
       }
+      this.formRepeat = true;
       return;
     }
     // 公历 / 场景模板
@@ -859,91 +882,91 @@ struct Index {
   }
 
   // ---------- 农历选择（v1.3.6） ----------
-  /**
-   * 农历步进：年 1900-2100；月 1-12 循环；日按该农历月实际天数循环（小月无三十）
-   */
-  stepLunar(label: string, delta: number): void {
-    if (label === '年') {
-      let y = this.selLunarYear + delta;
-      if (y < 1900) {
-        y = 1900;
-      }
-      if (y > 2100) {
-        y = 2100;
-      }
-      this.selLunarYear = y;
-      const maxD = lunarMonthDays(y, this.selLunarMonth);
-      if (maxD > 0 && this.selLunarDay > maxD) {
-        this.selLunarDay = maxD;
-      }
-      return;
-    }
-    if (label === '月') {
-      let m = this.selLunarMonth + delta;
-      if (m < 1) {
-        m = 12;
-      }
-      if (m > 12) {
-        m = 1;
-      }
-      this.selLunarMonth = m;
-      const maxD = lunarMonthDays(this.selLunarYear, m);
-      if (maxD > 0 && this.selLunarDay > maxD) {
-        this.selLunarDay = maxD;
-      }
-      return;
-    }
-    const maxD = lunarMonthDays(this.selLunarYear, this.selLunarMonth);
-    const limit = maxD > 0 ? maxD : 30;
-    let d = this.selLunarDay + delta;
-    if (d < 1) {
-      d = limit;
-    }
-    if (d > limit) {
-      d = 1;
-    }
-    this.selLunarDay = d;
+  /** 当前农历选择三元组 */
+  lunarSel(): LunarSelection {
+    const sel: LunarSelection = {
+      year: this.selLunarYear,
+      month: this.selLunarMonth,
+      day: this.selLunarDay
+    };
+    return sel;
   }
 
-  /** 当前农历选择的农历文案，如「八月十五」 */
+  applyLunarSel(sel: LunarSelection): void {
+    this.selLunarYear = sel.year;
+    this.selLunarMonth = sel.month;
+    this.selLunarDay = sel.day;
+  }
+
+  /**
+   * 农历步进：越界、或（非每年重复时）换算后早于今天的操作直接忽略，
+   * 与公历步进器保持同一套约束，避免选出无效日期。
+   */
+  stepLunar(label: string, delta: number): void {
+    const next = stepLunarSelection(this.lunarSel(), label, delta, this.formRepeat, new Date());
+    if (next === undefined) {
+      return;
+    }
+    this.applyLunarSel(next);
+  }
+
+  /** 当前农历选择的文案，如「农历八月十五」 */
   lunarSelLabel(): string {
     return `农历${lunarMonthText(this.selLunarMonth)}月${lunarDayText(this.selLunarDay)}`;
   }
 
-  /** 当前农历选择在本年（或下一次）对应的公历日期预览 */
+  /** 预览：该农历选择对应的公历日期；每年重复时再给出「下次」日期 */
   lunarPreview(): string {
-    const now = new Date();
-    for (let year = now.getFullYear(); year <= now.getFullYear() + 1; year++) {
-      let d = this.selLunarDay;
-      const maxD = lunarMonthDays(year, this.selLunarMonth);
-      if (maxD > 0 && d > maxD) {
-        d = maxD;
-      }
-      const ds = lunarToSolar(year, this.selLunarMonth, d, false);
-      if (ds.length > 0 && new Date(ds + 'T00:00:00').getTime() >=
-        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) {
-        return `今年公历 ${ds}`;
-      }
+    const ds = lunarSelectionToSolar(this.lunarSel());
+    if (ds.length === 0) {
+      return '日期无效';
     }
-    return '';
+    if (!this.formRepeat) {
+      return `对应公历 ${ds}`;
+    }
+    const today = new Date();
+    const today0 = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    let next = lunarBirthdayInYear(this.selLunarMonth, this.selLunarDay, today.getFullYear());
+    if (next.length === 0 || new Date(next + 'T00:00:00').getTime() < today0) {
+      next = lunarBirthdayInYear(this.selLunarMonth, this.selLunarDay, today.getFullYear() + 1);
+    }
+    return next.length > 0 ? `对应公历 ${ds} · 下次 ${next}` : `对应公历 ${ds}`;
   }
 
-  /** 切换公历/农历：切到农历时默认按每年重复 */
+  /**
+   * 切换公历/农历：以"当前已选的这一天"为准做双向换算，
+   * 切换前后是同一天，不会跳变。
+   */
   switchCalendar(type: number): void {
-    this.formCalendar = type;
-    if (type === 1) {
-      this.formRepeat = true;
+    if (type === this.formCalendar) {
+      return;
     }
+    if (type === 1) {
+      // 公历 → 农历：取当前公历日期对应的农历月日
+      const sel = lunarSelectionFromSolar(this.selYear, this.selMonth, this.selDay);
+      if (sel !== null) {
+        this.applyLunarSel(sel);
+      }
+      // 农历生日/纪念日需要"每年"语义，否则无法选出生年
+      if (!this.formRepeat) {
+        this.formRepeat = true;
+      }
+    } else {
+      // 农历 → 公历：把农历选择换算回公历，保持同一天
+      const ds = lunarSelectionToSolar(this.lunarSel());
+      if (ds.length > 0) {
+        this.pickedDate = new Date(ds + 'T00:00:00');
+        this.selYear = this.pickedDate.getFullYear();
+        this.selMonth = this.pickedDate.getMonth() + 1;
+        this.selDay = this.pickedDate.getDate();
+      }
+    }
+    this.formCalendar = type;
   }
 
-  /** 保存时把农历选择换算成公历 targetDate（越界时退回当天） */
+  /** 保存时把农历选择换算成公历 targetDate（越界时退回当前公历选择） */
   resolveLunarTarget(): string {
-    let d = this.selLunarDay;
-    const maxD = lunarMonthDays(this.selLunarYear, this.selLunarMonth);
-    if (maxD > 0 && d > maxD) {
-      d = maxD;
-    }
-    const ds = lunarToSolar(this.selLunarYear, this.selLunarMonth, d, false);
+    const ds = lunarSelectionToSolar(this.lunarSel());
     return ds.length > 0 ? ds : formatDate(this.pickedDate);
   }
 
@@ -1298,6 +1321,9 @@ struct Index {
         .fontColor('#2B6CB0')
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.formRepeat ? '年份为出生/起始年，月日每年沿用' : '不重复的农历日期不能早于今天')
+        .fontSize(11)
+        .fontColor('#8A8F98')
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)

@@ -267,3 +267,123 @@ export function lunarDateText(ld: LunarDate): string {
   const prefix = ld.isLeap ? '闰' : '';
   return `${prefix}${lunarMonthText(ld.month)}月${lunarDayText(ld.day)}`;
 }
+
+// ---------------------------------------------------------------------------
+// 农历日期选择（界面步进器的纯逻辑，与 DateStepper.stepSelection 语义对齐）
+// ---------------------------------------------------------------------------
+
+/** 农历选择三元组：year/month/day 均为农历值 */
+export interface LunarSelection {
+  year: number;
+  month: number; // 1~12（不含闰月：生日只过第一个常规月）
+  day: number;   // 1~30
+}
+
+/** 农历某月天数，越界返回 0 */
+function safeMonthDays(y: number, m: number): number {
+  if (y < MIN_YEAR || y > MAX_YEAR || m < 1 || m > 12) {
+    return 0;
+  }
+  return monthDays(y, m);
+}
+
+/** 农历选择 → 公历日期（小月无三十时退到月末；非法返回空串） */
+export function lunarSelectionToSolar(sel: LunarSelection): string {
+  const maxD = safeMonthDays(sel.year, sel.month);
+  if (maxD <= 0 || sel.day < 1) {
+    return '';
+  }
+  const d = sel.day > maxD ? maxD : sel.day;
+  return lunarToSolar(sel.year, sel.month, d, false);
+}
+
+/** 公历日期 → 农历选择（非法日期返回 null） */
+export function lunarSelectionFromSolar(y: number, m: number, d: number): LunarSelection | null {
+  const ld = solarToLunar(y, m, d);
+  if (ld === null) {
+    return null;
+  }
+  const sel: LunarSelection = { year: ld.year, month: ld.month, day: ld.day };
+  return sel;
+}
+
+/**
+ * 农历步进一次。
+ * - label: '年' / '月' / '日'；月、日按实际天数循环进位
+ * - repeatYearly: true 时年份是"出生/起始年"，允许选过去，但不允许明显晚于今年
+ * - repeatYearly: false 时换算成公历后不得早于今天（与公历步进一致）
+ * 返回 undefined 表示本次操作无效
+ */
+export function stepLunarSelection(
+  cur: LunarSelection,
+  label: string,
+  delta: number,
+  repeatYearly: boolean,
+  today: Date
+): LunarSelection | undefined {
+  let y = cur.year;
+  let m = cur.month;
+  let d = cur.day;
+
+  if (label === '年') {
+    y += delta;
+  } else if (label === '月') {
+    m += delta;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    } else if (m < 1) {
+      m = 12;
+      y -= 1;
+    }
+  } else {
+    const maxD = safeMonthDays(y, m);
+    if (maxD <= 0) {
+      return undefined;
+    }
+    d += delta;
+    if (d > maxD) {
+      d = 1;
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    } else if (d < 1) {
+      m -= 1;
+      if (m < 1) {
+        m = 12;
+        y -= 1;
+      }
+      d = safeMonthDays(y, m);
+    }
+  }
+
+  if (y < MIN_YEAR || y > MAX_YEAR) {
+    return undefined;
+  }
+  const maxDay = safeMonthDays(y, m);
+  if (maxDay <= 0) {
+    return undefined;
+  }
+  if (d > maxDay) {
+    d = maxDay;
+  }
+  if (repeatYearly) {
+    // 出生/起始年不能在未来（留一年余量，兼容岁末年初的农历跨年）
+    if (y > today.getFullYear() + 1) {
+      return undefined;
+    }
+  } else {
+    const ds = lunarToSolar(y, m, d, false);
+    if (ds.length === 0) {
+      return undefined;
+    }
+    const today0 = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    if (new Date(ds + 'T00:00:00').getTime() < today0) {
+      return undefined;
+    }
+  }
+  const next: LunarSelection = { year: y, month: m, day: d };
+  return next;
+}
