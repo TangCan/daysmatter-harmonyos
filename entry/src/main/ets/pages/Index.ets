@@ -956,9 +956,7 @@ struct Index {
       const ds = lunarSelectionToSolar(this.lunarSel());
       if (ds.length > 0) {
         this.pickedDate = new Date(ds + 'T00:00:00');
-        this.selYear = this.pickedDate.getFullYear();
-        this.selMonth = this.pickedDate.getMonth() + 1;
-        this.selDay = this.pickedDate.getDate();
+        this.syncStepper();
       }
     }
     this.formCalendar = type;
