@@ -1468,54 +1468,6 @@ struct Index {
               this.DateStepper()
             }
 
-            Row() {
-              Column({ space: 2 }) {
-                Text('每年重复')
-                  .fontSize(14)
-                  .fontColor('#1F2328')
-                Text('生日、纪念日过完自动滚到明年')
-                  .fontSize(11)
-                  .fontColor('#666666')
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.formRepeat })
-                .selectedColor('#2B6CB0')
-                .onChange((isOn: boolean) => {
-                  this.formRepeat = isOn;
-                })
-            }
-            .width('100%')
-
-            Row() {
-              Column({ space: 2 }) {
-                Text('提醒')
-                  .fontSize(14)
-                  .fontColor('#1F2328')
-                Text('系统本地通知，当天上午 9 点送达')
-                  .fontSize(11)
-                  .fontColor('#666666')
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Row({ space: 6 }) {
-                ForEach(REMIND_OPTIONS, (o: RemindOption) => {
-                  Text(o.label)
-                    .fontSize(12)
-                    .fontColor(this.formRemind === o.key ? '#FFFFFF' : '#333333')
-                    .backgroundColor(this.formRemind === o.key ? '#2B6CB0' : '#F1F3F5')
-                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                    .borderRadius(12)
-                    .onClick(() => {
-                      this.formRemind = o.key;
-                    })
-                }, (o: RemindOption) => o.key.toString())
-              }
-            }
-            .width('100%')
-
             TextInput({ placeholder: '备注（可选），如：记得买蛋糕', text: this.formNote })
               .height(44)
               .placeholderColor('#666666')
@@ -1532,6 +1484,55 @@ struct Index {
         }
         .constraintSize({ maxHeight: 360 })
         .scrollBar(BarState.Off)
+        .width('100%')
+
+        // ---------- 固定区：每年重复 / 提醒（不随历法切换或滚动被挤出可视区） ----------
+        Row() {
+          Column({ space: 2 }) {
+            Text('每年重复')
+              .fontSize(14)
+              .fontColor('#1F2328')
+            Text('生日、纪念日过完自动滚到明年')
+              .fontSize(11)
+              .fontColor('#666666')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.formRepeat })
+            .selectedColor('#2B6CB0')
+            .onChange((isOn: boolean) => {
+              this.formRepeat = isOn;
+            })
+        }
+        .width('100%')
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('提醒')
+              .fontSize(14)
+              .fontColor('#1F2328')
+            Text('系统本地通知，当天上午 9 点送达')
+              .fontSize(11)
+              .fontColor('#666666')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Row({ space: 6 }) {
+            ForEach(REMIND_OPTIONS, (o: RemindOption) => {
+              Text(o.label)
+                .fontSize(12)
+                .fontColor(this.formRemind === o.key ? '#FFFFFF' : '#333333')
+                .backgroundColor(this.formRemind === o.key ? '#2B6CB0' : '#F1F3F5')
+                .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                .borderRadius(12)
+                .onClick(() => {
+                  this.formRemind = o.key;
+                })
+            }, (o: RemindOption) => o.key.toString())
+          }
+        }
         .width('100%')
 
         Button(this.editingId.length > 0 ? '保存修改' : '保存倒数日')

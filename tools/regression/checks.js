@@ -234,6 +234,36 @@ const CHECKS = [
     }
   },
   {
+    id: 'edit-panel-fixed-options',
+    name: '每年重复/提醒 固定在滚动区外（切农历不消失）',
+    run() {
+      const src = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      // 找到 EditPanel 中带 maxHeight:360 的滚动区，到保存按钮之间的片段
+      const scrollEnd = src.indexOf('constraintSize({ maxHeight: 360 })');
+      const saveBtn = src.indexOf("Button(this.editingId.length > 0 ? '保存修改' : '保存倒数日')");
+      if (scrollEnd < 0 || saveBtn < 0 || saveBtn <= scrollEnd) {
+        return { ok: false, detail: '未定位到编辑面板滚动区/保存按钮，无法确认布局' };
+      }
+      const fixedZone = src.slice(scrollEnd, saveBtn);
+      const problems = [];
+      if (fixedZone.indexOf("Text('每年重复')") < 0) {
+        problems.push('“每年重复”未固定在滚动区外的保存按钮上方');
+      }
+      if (fixedZone.indexOf("Text('提醒')") < 0) {
+        problems.push('“提醒”未固定在滚动区外的保存按钮上方');
+      }
+      // 同时确认滚动区内部（EditPanel 的备注输入之前）不再残留这两个选项，避免重复渲染
+      const panelStart = src.indexOf('EditPanel()');
+      const scrollRegion = src.slice(panelStart, scrollEnd);
+      if (scrollRegion.indexOf("Text('每年重复')") >= 0 || scrollRegion.indexOf("Text('提醒')") >= 0) {
+        problems.push('滚动区内仍残留“每年重复/提醒”，农历模式下可能被挤出可视区');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '两选项固定显示，不受历法切换影响' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {
