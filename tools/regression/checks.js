@@ -264,6 +264,41 @@ const CHECKS = [
     }
   },
   {
+    id: 'reminder-expiry-policy',
+    name: '过期提醒策略：农历重复不设固定 repeat + 启动对账（防跨年漂移）',
+    run() {
+      const src = stripComments(read('entry/src/main/ets/common/ReminderScheduler.ets'));
+      const problems = [];
+      // 1) 必须能识别过期一次性事件
+      if (src.indexOf('isExpired') < 0) {
+        problems.push('缺少 isExpired 过期判定');
+      }
+      // 2) 农历重复不能设固定公历 repeat：要求存在 isLunarRepeating 判断并在 repeat 条件里排除
+      if (src.indexOf('isLunarRepeating') < 0) {
+        problems.push('缺少农历重复识别，可能又用回固定公历 repeat');
+      }
+      const repeatCond = /repeatYearly\s*&&\s*!isLunarRepeating/.test(src);
+      if (!repeatCond) {
+        problems.push('系统 repeat 条件未排除农历重复，跨年会在错误日期提醒');
+      }
+      // 3) 必须有对账重排入口
+      if (!/async\s+reconcile\s*\(/.test(src)) {
+        problems.push('缺少 reconcile 对账重排方法');
+      }
+      // 4) 页面必须在显示时触发对账
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      if (page.indexOf('onPageShow') < 0 || page.indexOf('reconcileReminders') < 0) {
+        problems.push('页面未在对账入口 onPageShow 调用 reconcileReminders');
+      }
+      if (page.indexOf('ReminderScheduler.reconcile') < 0) {
+        problems.push('reconcileReminders 未真正调用 ReminderScheduler.reconcile');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '过期忽略 + 农历重排 + 启动对账齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {

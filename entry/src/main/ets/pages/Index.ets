@@ -189,6 +189,34 @@ struct Index {
     this.stopPinCountdown();
   }
 
+  /**
+   * 页面每次显示（含冷启动、从后台回前台）时对账提醒：
+   * - 过期一次性事件清理残留提醒（过期即忽略）
+   * - 农历每年重复事件按"下一次"公历日重排，避免跨年后仍在旧日期提醒
+   * 用 loadSync 取数，避免依赖 reload 的异步时序；隐私未同意时不请求通知授权。
+   */
+  onPageShow(): void {
+    void this.reconcileReminders();
+  }
+
+  async reconcileReminders(): Promise<void> {
+    try {
+      if (!EventStore.isPrivacyAgreed(this.context)) {
+        return;
+      }
+      const list = EventStore.loadSync(this.context);
+      const changed = await ReminderScheduler.reconcile(this.context, list);
+      if (changed) {
+        await EventStore.save(this.context, list);
+        // 若当前正在展示同一批数据，同步引用，避免列表 🔔 状态滞后
+        this.events = list.slice().sort((a: CountdownEvent, b: CountdownEvent) =>
+          a.targetDate.localeCompare(b.targetDate));
+      }
+    } catch (err) {
+      // 对账失败不影响主流程，静默降级
+    }
+  }
+
   async reload(): Promise<void> {
     const list = await EventStore.load(this.context);
     list.sort((a: CountdownEvent, b: CountdownEvent) => a.targetDate.localeCompare(b.targetDate));

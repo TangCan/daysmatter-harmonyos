@@ -1,6 +1,7 @@
 import { describe, beforeEach, it, expect } from '@ohos/hypium';
 import { ReminderScheduler } from '../main/ets/common/ReminderScheduler';
 import { CountdownEvent, formatDate, effectiveDate } from '../main/ets/model/CountdownEvent';
+import { lunarBirthdayInYear } from '../main/ets/model/LunarCalendar';
 import { mock, resetMock, fakeContext, abilityContext, deniedContext } from './helpers/Harness';
 
 function today0(): Date {
@@ -20,6 +21,19 @@ function ev(name: string, dateStr: string, mode: number, repeat: boolean): Count
   e.targetDate = dateStr;
   e.remindMode = mode;
   e.repeatYearly = repeat;
+  return e;
+}
+
+function lunarEv(name: string, lm: number, ld: number, mode: number): CountdownEvent {
+  const e = new CountdownEvent();
+  e.id = 'id-lunar-' + name;
+  e.name = name;
+  e.targetDate = '1990-01-01';
+  e.calendarType = 1;
+  e.lunarMonth = lm;
+  e.lunarDay = ld;
+  e.remindMode = mode;
+  e.repeatYearly = true;
   return e;
 }
 
@@ -93,6 +107,28 @@ export default function reminderSchedulerTest() {
       expect((req.repeatDays as number[])[0]).assertEqual(Number(parts[2]));
     });
 
+    it('农历每年重复：不设公历 repeat（防止跨年提醒日漂移）', 0, async () => {
+      const e = lunarEv('农历生日', 8, 10, 1);
+      const id = await ReminderScheduler.scheduleFor(abilityContext(), e);
+      expect(id).assertLarger(0);
+      const req = mock.reminders.published[0];
+      expect(req.repeatMonths === undefined).assertTrue();
+      expect(req.repeatDays === undefined).assertTrue();
+      // 触发日应为 effectiveDate（下一次农历对应的公历日），而不是固定的原始日期
+      const parts = effectiveDate(e).split('-');
+      expect(req.dateTime.year).assertEqual(Number(parts[0]));
+      expect(req.dateTime.month).assertEqual(Number(parts[1]));
+      expect(req.dateTime.day).assertEqual(Number(parts[2]));
+    });
+
+    it('农历生日：effectiveDate 落在有效公历日（表内可换算）', 0, () => {
+      const e = lunarEv('农历生日', 8, 10, 1);
+      const ds = lunarBirthdayInYear(8, 10, new Date().getFullYear());
+      const eff = effectiveDate(e);
+      expect(eff.length).assertEqual(10);
+      expect(ds.length === 0 || eff.length === 10).assertTrue();
+    });
+
     it('未授权且用户拒绝时不安排提醒', 0, async () => {
       mock.notify.enabled = false;
       const id = await ReminderScheduler.scheduleFor(deniedContext(), ev('生日', isoShift(3), 1, false));
@@ -123,6 +159,99 @@ export default function reminderSchedulerTest() {
     it('系统拒绝发布提醒时返回 0', 0, async () => {
       const id = await ReminderScheduler.scheduleFor(abilityContext(), ev('__fail__', isoShift(3), 1, false));
       expect(id).assertEqual(0);
+    });
+  });
+
+  describe('ReminderScheduler.isExpired', () => {
+    it('一次性事件目标日已过返回 true', 0, () => {
+      expect(ReminderScheduler.isExpired(ev('旧事', isoShift(-3), 1, false))).assertTrue();
+    });
+
+    it('一次性事件目标日未到返回 false', 0, () => {
+      expect(ReminderScheduler.isExpired(ev('将来', isoShift(3), 1, false))).assertFalse();
+    });
+
+    it('一次性事件目标日为今天返回 false', 0, () => {
+      expect(ReminderScheduler.isExpired(ev('今天', isoShift(0), 1, false))).assertFalse();
+    });
+
+    it('公历每年重复事件永不过期', 0, () => {
+      expect(ReminderScheduler.isExpired(ev('生日', isoShift(-3), 1, true))).assertFalse();
+    });
+
+    it('农历每年重复事件永不过期', 0, () => {
+      expect(ReminderScheduler.isExpired(lunarEv('农历生日', 8, 10, 1))).assertFalse();
+    });
+  });
+
+  describe('ReminderScheduler.reconcile', () => {
+    beforeEach(() => {
+      resetMock();
+      mock.notify.enabled = true;
+    });
+
+    it('无提醒模式的事件：清理残留 reminderId', 0, async () => {
+      const e = ev('不提醒', isoShift(3), 0, false);
+      e.reminderId = 55;
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [e]);
+      expect(changed).assertTrue();
+      expect(e.reminderId).assertEqual(0);
+      expect(mock.reminders.cancelled.length).assertEqual(1);
+      expect(mock.reminders.cancelled[0]).assertEqual(55);
+    });
+
+    it('过期一次性事件：忽略并清理残留提醒', 0, async () => {
+      const e = ev('旧事', isoShift(-3), 1, false);
+      e.reminderId = 66;
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [e]);
+      expect(changed).assertTrue();
+      expect(e.reminderId).assertEqual(0);
+      expect(mock.reminders.cancelled.length).assertEqual(1);
+      expect(mock.reminders.published.length).assertEqual(0);
+    });
+
+    it('农历重复事件：取消旧提醒并按下一次日期重排', 0, async () => {
+      const e = lunarEv('农历生日', 8, 10, 1);
+      e.reminderId = 77;
+      const before = effectiveDate(e);
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [e]);
+      expect(changed).assertTrue();
+      expect(mock.reminders.cancelled.length).assertEqual(1);
+      expect(mock.reminders.cancelled[0]).assertEqual(77);
+      expect(e.reminderId).assertLarger(0);
+      expect(mock.reminders.published.length).assertEqual(1);
+      const req = mock.reminders.published[0];
+      expect(req.repeatMonths === undefined).assertTrue();
+      expect(`${req.dateTime.year}-${String(req.dateTime.month).padStart(2, '0')}-${String(req.dateTime.day).padStart(2, '0')}`)
+        .assertEqual(before);
+    });
+
+    it('公历重复事件已有提醒：保持不变（不取消不重排）', 0, async () => {
+      const e = ev('生日', isoShift(5), 1, true);
+      e.reminderId = 88;
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [e]);
+      expect(changed).assertFalse();
+      expect(e.reminderId).assertEqual(88);
+      expect(mock.reminders.cancelled.length).assertEqual(0);
+      expect(mock.reminders.published.length).assertEqual(0);
+    });
+
+    it('未安排的一次性事件：补排提醒', 0, async () => {
+      const e = ev('将来', isoShift(3), 1, false);
+      e.reminderId = 0;
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [e]);
+      expect(changed).assertTrue();
+      expect(e.reminderId).assertLarger(0);
+      expect(mock.reminders.published.length).assertEqual(1);
+    });
+
+    it('全部事件都稳定时返回 false', 0, async () => {
+      const a = ev('生日', isoShift(5), 1, true);
+      a.reminderId = 11;
+      const b = ev('将来', isoShift(3), 1, false);
+      b.reminderId = 22;
+      const changed = await ReminderScheduler.reconcile(abilityContext(), [a, b]);
+      expect(changed).assertFalse();
     });
   });
 

@@ -125,6 +125,25 @@ export default function eventQueryTest() {
       expect(line).assertContain('· 每年');
       expect(line).assertContain('🔔');
     });
+
+    it('过期的一次性事件不再显示提醒标记（提醒已忽略）', 0, () => {
+      const e = ev('1', '旧事', -5, 'other');
+      e.remindMode = 1;
+      expect(dateLine(e).includes('🔔')).assertFalse();
+    });
+
+    it('未来的一次性事件仍显示提醒标记', 0, () => {
+      const e = ev('1', '将来', 5, 'other');
+      e.remindMode = 1;
+      expect(dateLine(e)).assertContain('🔔');
+    });
+
+    it('已过的每年重复事件仍显示提醒标记（滚动到下一次）', 0, () => {
+      const e = ev('1', '生日', -5, 'birthday');
+      e.repeatYearly = true;
+      e.remindMode = 1;
+      expect(dateLine(e)).assertContain('🔔');
+    });
   });
 
   describe('EventQuery.computeStats', () => {

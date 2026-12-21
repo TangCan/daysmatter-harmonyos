@@ -96,7 +96,8 @@ export function dateLine(item: CountdownEvent, custom?: CategoryOption[]): strin
   if (item.repeatYearly) {
     line += ' · 每年';
   }
-  if (item.remindMode > 0) {
+  // 过期的一次性事件提醒已被忽略，不再显示 🔔，避免误导用户以为仍会提醒
+  if (item.remindMode > 0 && daysToEvent(item) >= 0) {
     line += ' · 🔔';
   }
   return line;
