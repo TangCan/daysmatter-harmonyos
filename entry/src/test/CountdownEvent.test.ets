@@ -16,7 +16,10 @@ import {
   milestoneProgress,
   workingDaysBetween,
   unitBreakdown,
-  dateLabelOf
+  dateLabelOf,
+  remindTimeText,
+  normalizeRemindHour,
+  normalizeRemindMinute
 } from '../main/ets/model/CountdownEvent';
 
 function today0(): Date {
@@ -107,6 +110,53 @@ export default function countdownEventTest() {
     it('items 非数组时忽略', 0, () => {
       const raw: CountdownEvent = JSON.parse('{"items":"not-an-array"}');
       expect(CountdownEvent.fromJson(raw).items.length).assertEqual(0);
+    });
+
+    it('提醒时间完整字段原样还原', 0, () => {
+      const raw: CountdownEvent = JSON.parse('{"remindMode":1,"remindHour":7,"remindMinute":5}');
+      const e = CountdownEvent.fromJson(raw);
+      expect(e.remindHour).assertEqual(7);
+      expect(e.remindMinute).assertEqual(5);
+    });
+
+    it('旧数据无提醒时间字段回落 09:00', 0, () => {
+      const raw: CountdownEvent = JSON.parse('{"remindMode":1}');
+      const e = CountdownEvent.fromJson(raw);
+      expect(e.remindHour).assertEqual(9);
+      expect(e.remindMinute).assertEqual(0);
+    });
+
+    it('提醒时间越界回落默认值', 0, () => {
+      const raw: CountdownEvent = JSON.parse('{"remindHour":99,"remindMinute":-3}');
+      const e = CountdownEvent.fromJson(raw);
+      expect(e.remindHour).assertEqual(9);
+      expect(e.remindMinute).assertEqual(0);
+    });
+  });
+
+  describe('CountdownEvent.提醒时间', () => {
+    it('小时归一化：合法值保留、越界回落 9', 0, () => {
+      expect(normalizeRemindHour(0)).assertEqual(0);
+      expect(normalizeRemindHour(23)).assertEqual(23);
+      expect(normalizeRemindHour(24)).assertEqual(9);
+      expect(normalizeRemindHour(-1)).assertEqual(9);
+      expect(normalizeRemindHour(undefined)).assertEqual(9);
+      expect(normalizeRemindHour(9.5)).assertEqual(9);
+    });
+
+    it('分钟归一化：合法值保留、越界回落 0', 0, () => {
+      expect(normalizeRemindMinute(0)).assertEqual(0);
+      expect(normalizeRemindMinute(59)).assertEqual(59);
+      expect(normalizeRemindMinute(60)).assertEqual(0);
+      expect(normalizeRemindMinute(-1)).assertEqual(0);
+      expect(normalizeRemindMinute(undefined)).assertEqual(0);
+    });
+
+    it('时间文案补零两位', 0, () => {
+      expect(remindTimeText(9, 0)).assertEqual('09:00');
+      expect(remindTimeText(7, 5)).assertEqual('07:05');
+      expect(remindTimeText(23, 59)).assertEqual('23:59');
+      expect(remindTimeText(99, -1)).assertEqual('09:00');
     });
   });
 

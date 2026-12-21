@@ -326,6 +326,48 @@ const CHECKS = [
     }
   },
   {
+    id: 'reminder-configurable-time',
+    name: '提醒时间可配置：数据字段 + 调度读取 + UI 选择器齐备',
+    run() {
+      const model = stripComments(read('entry/src/main/ets/model/CountdownEvent.ets'));
+      const sched = stripComments(read('entry/src/main/ets/common/ReminderScheduler.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      // 1) 模型必须有 remindHour/remindMinute 字段并兼容旧数据
+      if (!/remindHour\s*:\s*number/.test(model) || !/remindMinute\s*:\s*number/.test(model)) {
+        problems.push('CountdownEvent 缺少 remindHour/remindMinute 字段');
+      }
+      if (model.indexOf('normalizeRemindHour(obj.remindHour)') < 0
+        || model.indexOf('normalizeRemindMinute(obj.remindMinute)') < 0) {
+        problems.push('fromJson 未对提醒时间做旧数据兼容归一化');
+      }
+      // 2) 调度器必须读取事件自身时间，且不能再用硬编码常量
+      if (sched.indexOf('normalizeRemindHour(item.remindHour)') < 0
+        || sched.indexOf('normalizeRemindMinute(item.remindMinute)') < 0) {
+        problems.push('scheduleFor 未读取事件的自定义提醒时间');
+      }
+      if (/const\s+REMIND_HOUR\s*=/.test(sched) || /const\s+REMIND_MINUTE\s*=/.test(sched)) {
+        problems.push('调度器仍存在写死的 REMIND_HOUR/REMIND_MINUTE 常量');
+      }
+      if (!/hour:\s*rh/.test(sched) || !/minute:\s*rm/.test(sched)) {
+        problems.push('提醒请求 dateTime 未使用自定义时间 rh/rm');
+      }
+      // 3) UI 必须提供时间选择器与保存提示
+      if (page.indexOf('TimePickerDialog.show') < 0) {
+        problems.push('编辑面板缺少时间选择器 TimePickerDialog');
+      }
+      if (page.indexOf('remindTimeText(this.formRemindHour') < 0) {
+        problems.push('编辑面板未显示当前提醒时间');
+      }
+      if (page.indexOf('已设 ${dayLabel} ${timeLabel} 提醒') < 0) {
+        problems.push('保存后未提示具体提醒时间');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '字段 + 调度读取 + UI 选择 + 保存提示齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {

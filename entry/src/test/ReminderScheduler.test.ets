@@ -88,6 +88,29 @@ export default function reminderSchedulerTest() {
       expect(req.repeatMonths === undefined).assertTrue();
     });
 
+    it('自定义提醒时间：dateTime 使用事件的小时分钟', 0, async () => {
+      const target = isoShift(3);
+      const e = ev('考试', target, 1, false);
+      e.remindHour = 7;
+      e.remindMinute = 5;
+      const id = await ReminderScheduler.scheduleFor(abilityContext(), e);
+      expect(id).assertLarger(0);
+      const req = mock.reminders.published[0];
+      expect(req.dateTime.hour).assertEqual(7);
+      expect(req.dateTime.minute).assertEqual(5);
+    });
+
+    it('提醒时间越界时回落 09:00', 0, async () => {
+      const target = isoShift(3);
+      const e = ev('考试', target, 1, false);
+      e.remindHour = 99;
+      e.remindMinute = -5;
+      await ReminderScheduler.scheduleFor(abilityContext(), e);
+      const req = mock.reminders.published[0];
+      expect(req.dateTime.hour).assertEqual(9);
+      expect(req.dateTime.minute).assertEqual(0);
+    });
+
     it('提前 1 天提醒：触发日减一天并改文案', 0, async () => {
       const target = isoShift(3);
       await ReminderScheduler.scheduleFor(abilityContext(), ev('旅行', target, 2, false));

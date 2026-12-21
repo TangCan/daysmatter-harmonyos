@@ -108,15 +108,16 @@ const FEATURES = [
     id: 'reminder',
     name: '提醒',
     category: '系统集成',
-    desc: '提醒授权、按事件排期、取消旧提醒、重复提醒模式、过期忽略、农历重复对账重排',
+    desc: '提醒授权、按事件排期、取消旧提醒、重复提醒模式、过期忽略、农历重复对账重排、自定义提醒时间与保存提示',
     suites: [
       'ReminderScheduler.通知授权',
       'ReminderScheduler.scheduleFor',
       'ReminderScheduler.isExpired',
       'ReminderScheduler.reconcile',
-      'ReminderScheduler.cancel'
+      'ReminderScheduler.cancel',
+      'CountdownEvent.提醒时间'
     ],
-    checks: ['permission-reminder', 'reminder-expiry-policy']
+    checks: ['permission-reminder', 'reminder-expiry-policy', 'reminder-configurable-time']
   },
   {
     id: 'pin-lock',

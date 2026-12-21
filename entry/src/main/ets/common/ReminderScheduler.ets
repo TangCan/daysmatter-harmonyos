@@ -1,7 +1,8 @@
 /**
  * 本地提醒通知调度
  * - 使用 reminderAgentManager 日历提醒（系统级定时，应用被杀也能触发）
- * - 提醒时间固定为当天 09:00；公历每年重复的事件通过 repeatMonths/repeatDays 每年循环
+ * - 提醒时间可在编辑面板自定义（默认 09:00），存于事件的 remindHour/remindMinute
+ * - 公历每年重复的事件通过 repeatMonths/repeatDays 每年循环
  * - 农历每年重复的事件：公历日期每年不同，不能设固定 repeat，改为每次启动/回前台时
  *   调用 reconcile() 按 effectiveDate 重排到"下一次"公历日期（根治跨年提醒日漂移）
  * - 一次性事件过期后忽略：触发时间已过则不安排，reconcile 时清理残留提醒
@@ -10,10 +11,10 @@
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { common } from '@kit.AbilityKit';
-import { CountdownEvent, effectiveDate, daysToEvent } from '../model/CountdownEvent';
-
-const REMIND_HOUR = 9;
-const REMIND_MINUTE = 0;
+import {
+  CountdownEvent, effectiveDate, daysToEvent,
+  normalizeRemindHour, normalizeRemindMinute
+} from '../model/CountdownEvent';
 
 export class ReminderScheduler {
   /**
@@ -83,8 +84,11 @@ export class ReminderScheduler {
       td = base.getDate();
     }
 
+    // 提醒时间取事件自定义值，缺省/越界回落 09:00（兼容旧数据与异常存储）
+    const rh = normalizeRemindHour(item.remindHour);
+    const rm = normalizeRemindMinute(item.remindMinute);
     const now = new Date();
-    const trigger = new Date(ty, tm - 1, td, REMIND_HOUR, REMIND_MINUTE);
+    const trigger = new Date(ty, tm - 1, td, rh, rm);
     if (trigger.getTime() <= now.getTime()) {
       // 触发时间已过：一次性事件不再安排；重复事件由下方 repeat（公历）或 reconcile（农历）接管
       if (!item.repeatYearly) {
@@ -98,8 +102,8 @@ export class ReminderScheduler {
         year: ty,
         month: tm,
         day: td,
-        hour: REMIND_HOUR,
-        minute: REMIND_MINUTE
+        hour: rh,
+        minute: rm
       },
       title: `${item.name}`,
       content: item.remindMode === 2 ? `明天就是「${item.name}」了，记得那天` : `「${item.name}」，记得那天`

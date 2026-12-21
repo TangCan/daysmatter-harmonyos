@@ -2,6 +2,7 @@ import {
   CountdownEvent,
   ChecklistItem,
   formatDate,
+  effectiveDate,
   daysToEvent,
   elapsedDays,
   milestoneProgress,
@@ -12,7 +13,10 @@ import {
   CUSTOM_CATEGORY_NAME_MAX,
   parseCustomCategories,
   newCustomCategory,
-  mergeCategories
+  mergeCategories,
+  remindTimeText,
+  normalizeRemindHour,
+  normalizeRemindMinute
 } from '../model/CountdownEvent';
 import {
   HistoryEvent,
@@ -116,6 +120,9 @@ struct Index {
   @State formCategory: string = 'birthday';
   @State formRepeat: boolean = false;
   @State formRemind: number = 0;
+  // v1.4.0：自定义提醒时间（默认 09:00）
+  @State formRemindHour: number = 9;
+  @State formRemindMinute: number = 0;
   @State showStats: boolean = false;
   @State showPrivacy: boolean = false;
   @State showGuide: boolean = false;
@@ -365,6 +372,8 @@ struct Index {
         updated.note = this.formNote.trim();
         updated.repeatYearly = this.formRepeat;
         updated.remindMode = this.formRemind;
+        updated.remindHour = normalizeRemindHour(this.formRemindHour);
+        updated.remindMinute = normalizeRemindMinute(this.formRemindMinute);
         updated.reminderId = 0;
         this.applyCalendarFields(updated);
         return updated;
@@ -378,6 +387,8 @@ struct Index {
       e.note = this.formNote.trim();
       e.repeatYearly = this.formRepeat;
       e.remindMode = this.formRemind;
+      e.remindHour = normalizeRemindHour(this.formRemindHour);
+      e.remindMinute = normalizeRemindMinute(this.formRemindMinute);
       e.pinned = false;
       e.createdAt = Date.now();
       this.applyCalendarFields(e);
@@ -392,9 +403,45 @@ struct Index {
     if (saved !== undefined && saved.remindMode > 0) {
       const rid = await ReminderScheduler.scheduleFor(this.context, saved);
       saved.reminderId = rid;
+      // 明确告知提醒排到了哪天几点；未排上时也给出提示，避免"静默降级"让用户误以为已设
+      const timeLabel = remindTimeText(saved.remindHour, saved.remindMinute);
+      const dayLabel = this.remindDateLabel(saved);
+      this.getUIContext().getPromptAction().showToast({
+        message: rid > 0
+          ? `已设 ${dayLabel} ${timeLabel} 提醒`
+          : '提醒未生效：日期已过或通知未授权'
+      });
     }
     await EventStore.save(this.context, this.events);
     await CardSync.updateAllCards(this.context, this.events);
+  }
+
+  /** 打开系统 24 小时制时间选择器，选定后更新表单里的提醒时间 */
+  private pickRemindTime(): void {
+    TimePickerDialog.show({
+      selected: new Date(2020, 0, 1, this.formRemindHour, this.formRemindMinute),
+      useMilitaryTime: true,
+      onAccept: (value: TimePickerResult) => {
+        this.formRemindHour = normalizeRemindHour(value.hour);
+        this.formRemindMinute = normalizeRemindMinute(value.minute);
+      }
+    });
+  }
+
+  /** 提醒实际触发日的中文文案（提前1天模式回退一天），供保存提示使用 */
+  private remindDateLabel(item: CountdownEvent): string {
+    const parts = effectiveDate(item).split('-');
+    if (parts.length !== 3) {
+      return '目标日';
+    }
+    const y = Number(parts[0]);
+    const m = Number(parts[1]);
+    const d = Number(parts[2]);
+    const date = new Date(y, m - 1, d);
+    if (item.remindMode === 2) {
+      date.setDate(date.getDate() - 1);
+    }
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
   }
 
   async deleteEvent(item: CountdownEvent): Promise<void> {
@@ -424,6 +471,8 @@ struct Index {
     this.formCategory = 'birthday';
     this.formRepeat = false;
     this.formRemind = 0;
+    this.formRemindHour = 9;
+    this.formRemindMinute = 0;
     this.formCalendar = 0;
     this.resetLunarSelToToday();
     this.pickedDate = new Date();
@@ -438,6 +487,8 @@ struct Index {
     this.formCategory = item.category;
     this.formRepeat = item.repeatYearly;
     this.formRemind = item.remindMode;
+    this.formRemindHour = normalizeRemindHour(item.remindHour);
+    this.formRemindMinute = normalizeRemindMinute(item.remindMinute);
     this.formCalendar = item.calendarType === 1 ? 1 : 0;
     if (this.formCalendar === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
       const bornLunar = lunarSelectionFromSolar(Number(item.targetDate.substring(0, 4)),
@@ -1535,30 +1586,59 @@ struct Index {
         }
         .width('100%')
 
-        Row() {
-          Column({ space: 2 }) {
-            Text('提醒')
-              .fontSize(14)
-              .fontColor('#1F2328')
-            Text('系统本地通知，当天上午 9 点送达')
-              .fontSize(11)
-              .fontColor('#666666')
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
+        Column({ space: 8 }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text('提醒')
+                .fontSize(14)
+                .fontColor('#1F2328')
+              Text('系统本地通知，可自定义送达时间')
+                .fontSize(11)
+                .fontColor('#666666')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
 
-          Row({ space: 6 }) {
-            ForEach(REMIND_OPTIONS, (o: RemindOption) => {
-              Text(o.label)
-                .fontSize(12)
-                .fontColor(this.formRemind === o.key ? '#FFFFFF' : '#333333')
-                .backgroundColor(this.formRemind === o.key ? '#2B6CB0' : '#F1F3F5')
-                .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                .borderRadius(12)
-                .onClick(() => {
-                  this.formRemind = o.key;
-                })
-            }, (o: RemindOption) => o.key.toString())
+            Row({ space: 6 }) {
+              ForEach(REMIND_OPTIONS, (o: RemindOption) => {
+                Text(o.label)
+                  .fontSize(12)
+                  .fontColor(this.formRemind === o.key ? '#FFFFFF' : '#333333')
+                  .backgroundColor(this.formRemind === o.key ? '#2B6CB0' : '#F1F3F5')
+                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                  .borderRadius(12)
+                  .onClick(() => {
+                    this.formRemind = o.key;
+                  })
+              }, (o: RemindOption) => o.key.toString())
+            }
+          }
+          .width('100%')
+
+          // 提醒时间选择行：仅开启提醒时显示，点击弹出系统时间选择器
+          if (this.formRemind > 0) {
+            Row() {
+              Text('提醒时间')
+                .fontSize(13)
+                .fontColor('#666666')
+                .layoutWeight(1)
+              Row({ space: 6 }) {
+                Text(remindTimeText(this.formRemindHour, this.formRemindMinute))
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#2B6CB0')
+                Text('修改')
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor('#2B6CB0')
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(10)
+              }
+            }
+            .width('100%')
+            .onClick(() => {
+              this.pickRemindTime();
+            })
           }
         }
         .width('100%')

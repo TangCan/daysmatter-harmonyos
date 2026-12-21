@@ -20,4 +20,5 @@ releases/
 
 /.regression
 # 构建缓存备份（绕过 WorkBuddy 批量删除保护时重命名产生），不入库
-.bak-*/
+**/*.bak-*/
+**/.hvigor.bak-*/

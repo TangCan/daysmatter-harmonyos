@@ -95,6 +95,34 @@ export function newCustomCategory(label: string, existing: CategoryOption[]): Ca
   return opt;
 }
 
+// ==================== 提醒时间（v1.4.0 可配置） ====================
+
+export const DEFAULT_REMIND_HOUR = 9;
+export const DEFAULT_REMIND_MINUTE = 0;
+
+/** 小时归一化：仅接受 0-23 整数，其余回落 9 */
+export function normalizeRemindHour(v: number | undefined): number {
+  if (v === undefined || !Number.isInteger(v) || v < 0 || v > 23) {
+    return DEFAULT_REMIND_HOUR;
+  }
+  return v;
+}
+
+/** 分钟归一化：仅接受 0-59 整数，其余回落 0 */
+export function normalizeRemindMinute(v: number | undefined): number {
+  if (v === undefined || !Number.isInteger(v) || v < 0 || v > 59) {
+    return DEFAULT_REMIND_MINUTE;
+  }
+  return v;
+}
+
+/** 提醒时间格式化为 HH:mm，如 9:5 → 09:05 */
+export function remindTimeText(hour: number, minute: number): string {
+  const h = normalizeRemindHour(hour);
+  const m = normalizeRemindMinute(minute);
+  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+}
+
 /**
  * 事件准备清单条目
  */
@@ -113,6 +141,8 @@ export class CountdownEvent {
   pinned: boolean = false;
   createdAt: number = 0;
   remindMode: number = 0;  // 0=不提醒 1=当天提醒 2=提前1天提醒
+  remindHour: number = 9;   // 提醒送达的小时 0-23（默认 9，兼容旧数据）
+  remindMinute: number = 0; // 提醒送达的分钟 0-59（默认 0，兼容旧数据）
   reminderId: number = 0;  // 系统提醒代理分配的 id，0=未安排
   items: ChecklistItem[] = [];  // 事件准备清单（待办事项）
   background: string = '';      // 事件照片背景（应用沙箱内的绝对路径，空=无）
@@ -132,6 +162,9 @@ export class CountdownEvent {
     e.pinned = obj.pinned === true;
     e.createdAt = obj.createdAt !== undefined ? obj.createdAt : 0;
     e.remindMode = obj.remindMode !== undefined ? obj.remindMode : 0;
+    // 提醒时间兼容旧数据：字段缺失或越界时回落 09:00
+    e.remindHour = normalizeRemindHour(obj.remindHour);
+    e.remindMinute = normalizeRemindMinute(obj.remindMinute);
     e.reminderId = obj.reminderId !== undefined ? obj.reminderId : 0;
     if (obj.items !== undefined && Array.isArray(obj.items)) {
       e.items = obj.items.map((it: ChecklistItem): ChecklistItem => {
