@@ -67,6 +67,48 @@ export default function cardSyncTest() {
       expect(CardSync.buildPayload([ev('过去', -5, 'other')])['daysText']).assertEqual('已过 5 天');
     });
 
+    it('未来事件优先，已过的一次性事件沉底', 0, () => {
+      const payload = CardSync.buildPayload([
+        ev('已过', -2, 'other'), ev('远行', 10, 'other'), ev('考试', 2, 'work')
+      ]);
+      expect(payload['eventName']).assertEqual('考试');
+      expect(payload['daysText']).assertEqual('2 天');
+      expect(payload['dim']).assertEqual('0');
+    });
+
+    it('全部已过时显示刚过的一个，并打弱化标记', 0, () => {
+      const payload = CardSync.buildPayload([
+        ev('很久前', -10, 'other'), ev('刚过', -2, 'other')
+      ]);
+      expect(payload['eventName']).assertEqual('刚过');
+      expect(payload['daysText']).assertEqual('已过 2 天');
+      expect(payload['dim']).assertEqual('1');
+    });
+
+    it('置顶的已过事件仍在首位但弱化标记生效', 0, () => {
+      const pinnedOverdue = ev('置顶已过', -3, 'other');
+      pinnedOverdue.pinned = true;
+      const payload = CardSync.buildPayload([pinnedOverdue, ev('考试', 2, 'work')]);
+      expect(payload['eventName']).assertEqual('置顶已过');
+      expect(payload['dim']).assertEqual('1');
+    });
+
+    it('宽卡每行 dim 标记与是否过期一致', 0, () => {
+      const payload = CardSync.buildPayload([
+        ev('考试', 2, 'work'), ev('刚过', -2, 'other')
+      ]);
+      const rows = JSON.parse(payload['itemsJson']) as CardRow[];
+      expect(rows[0].dim).assertEqual('0');
+      expect(rows[1].dim).assertEqual('1');
+    });
+
+    it('每年重复事件过期后滚动到未来，不进已过组', 0, () => {
+      const e = ev('生日', -1, 'birthday');
+      e.repeatYearly = true;
+      const payload = CardSync.buildPayload([e]);
+      expect(payload['dim']).assertEqual('0');
+    });
+
     it('每年重复事件显示月-日', 0, () => {
       const e = ev('生日', 5, 'birthday');
       e.repeatYearly = true;

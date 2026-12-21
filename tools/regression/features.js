@@ -100,9 +100,9 @@ const FEATURES = [
     id: 'card-sync',
     name: '桌面卡片',
     category: '系统集成',
-    desc: '卡片数据构建、多卡片推送、尺寸适配、formId 登记与自愈、每日定点刷新',
+    desc: '卡片数据构建、多卡片推送、尺寸适配、formId 登记与自愈、每日定点刷新、未来优先已过沉底',
     suites: ['CardSync.buildPayload', 'CardSync.updateAllCards'],
-    checks: ['form-config-refresh', 'form-dimensions', 'form-id-key', 'card-self-heal']
+    checks: ['form-config-refresh', 'form-dimensions', 'form-id-key', 'card-self-heal', 'card-overdue-sinking']
   },
   {
     id: 'reminder',

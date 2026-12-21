@@ -17,6 +17,7 @@ export interface CardRow {
   name: string;
   daysText: string;
   emoji: string;
+  dim: string; // '1' = 已过的一次性事件，卡片弱化显示（不再红色高亮）
 }
 
 /**
@@ -54,7 +55,10 @@ export class CardSync {
   }
 
   /**
-   * 组装卡片数据：置顶优先，其次按剩余天数升序
+   * 组装卡片数据：置顶优先；其余按「未来事件在前、已过一次性事件沉底」排序。
+   * 未来事件按剩余天数升序（最近的在前）；已过事件按已过天数升序（刚过的在前）。
+   * 这样桌面卡片始终优先展示「值得期待的日子」，过期的一次性事件不再霸占首位、造成「提醒一直在」的错觉。
+   * 注意：每年重复事件 effectiveDate 会滚动到下一次，daysToEvent 恒 >= 0，天然归入「未来」组，不受影响。
    */
   public static buildPayload(events: CountdownEvent[]): Record<string, string> {
     const payload: Record<string, string> = {
@@ -73,7 +77,15 @@ export class CardSync {
       if (a.pinned !== b.pinned) {
         return a.pinned ? -1 : 1;
       }
-      return daysToEvent(a) - daysToEvent(b);
+      const da = daysToEvent(a);
+      const db = daysToEvent(b);
+      const aOver = da < 0 ? 1 : 0;
+      const bOver = db < 0 ? 1 : 0;
+      if (aOver !== bOver) {
+        return aOver - bOver; // 未过期(0)排在已过期(1)之前
+      }
+      // 同一组内：未来按剩余升序，已过按「刚过」优先（-2 排在 -5 之前）
+      return aOver === 0 ? da - db : db - da;
     });
 
     const first = sorted[0];
@@ -81,6 +93,8 @@ export class CardSync {
     payload['daysText'] = CardSync.daysLabel(daysToEvent(first));
     payload['dateText'] = CardSync.dateLabel(first);
     payload['count'] = `${events.length}`;
+    // 2×2 窄卡直接读顶层 daysText，需单独给弱化标记
+    payload['dim'] = daysToEvent(first) < 0 ? '1' : '0';
 
     const rows: CardRow[] = [];
     const limit = Math.min(sorted.length, 3);
@@ -89,7 +103,8 @@ export class CardSync {
       const row: CardRow = {
         name: e.name,
         daysText: CardSync.daysLabel(daysToEvent(e)),
-        emoji: categoryOption(e.category).emoji
+        emoji: categoryOption(e.category).emoji,
+        dim: daysToEvent(e) < 0 ? '1' : '0'
       };
       rows.push(row);
     }

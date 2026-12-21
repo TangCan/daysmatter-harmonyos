@@ -4,7 +4,11 @@ interface CardRow {
   name: string;
   daysText: string;
   emoji: string;
+  dim: string;
 }
+
+const COLOR_UPCOMING: string = '#C0392B';
+const COLOR_OVERDUE: string = '#999999';
 
 /**
  * 桌面卡片：2×2 显示最近一个事件，2×4 显示最近三条
@@ -18,6 +22,7 @@ struct WidgetCard {
   @LocalStorageProp('dateText') dateText: string = '去应用里添加一个日子';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
   @LocalStorageProp('wide') wide: string = '0';
+  @LocalStorageProp('dim') dim: string = '0';
 
   rows(): CardRow[] {
     try {
@@ -64,7 +69,7 @@ struct WidgetCard {
       Text(this.daysText)
         .fontSize(26)
         .fontWeight(FontWeight.Bold)
-        .fontColor('#C0392B')
+        .fontColor(this.dim === '1' ? COLOR_OVERDUE : COLOR_UPCOMING)
         .maxLines(1)
 
       Text(this.dateText)
@@ -107,7 +112,7 @@ struct WidgetCard {
           Text(row.daysText)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor('#C0392B')
+            .fontColor(row.dim === '1' ? COLOR_OVERDUE : COLOR_UPCOMING)
             .maxLines(1)
         }
         .width('100%')

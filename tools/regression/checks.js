@@ -224,6 +224,33 @@ const CHECKS = [
     }
   },
   {
+    id: 'card-overdue-sinking',
+    name: '卡片已过事件沉底且弱化（未来优先）',
+    run() {
+      const src = stripComments(read('entry/src/main/ets/common/CardSync.ets'));
+      const card = stripComments(read('entry/src/main/ets/widget/pages/WidgetCard.ets'));
+      const problems = [];
+      // 1) 排序必须先按是否过期分组：出现 aOver/bOver 之类的过期标记分组比较
+      if (!/Over\s*!==\s*.*Over/.test(src) && !/aOver\s*-\s*bOver/.test(src)) {
+        problems.push('卡片排序未按「是否过期」分组，已过事件可能又冲到首位');
+      }
+      // 2) 每行 payload 带 dim 弱化标记
+      if (src.indexOf("dim:") < 0 || src.indexOf("'1' : '0'") < 0) {
+        problems.push('卡片行缺少 dim 弱化标记');
+      }
+      // 3) 卡片 UI 必须按 dim 区分颜色，且有非红色的弱化色
+      if (card.indexOf('COLOR_OVERDUE') < 0 || card.indexOf("dim === '1'") < 0) {
+        problems.push('WidgetCard 未根据 dim 弱化已过事件的配色');
+      }
+      if (card.indexOf("fontColor('#C0392B')") >= 0) {
+        problems.push('WidgetCard 仍有写死的红色高亮，已过事件无法弱化');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '未来优先 / 已过沉底 / dim 弱化齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'permission-reminder',
     name: '提醒所需权限已声明',
     run() {
