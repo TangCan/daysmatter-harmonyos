@@ -51,14 +51,15 @@ const FEATURES = [
     id: 'list-filter',
     name: '列表筛选与概览',
     category: '核心',
-    desc: '分类筛选、排序、统计卡、分类配色、日期行文案、"那年今天"聚合',
+    desc: '分类筛选、排序、统计卡、分类配色、日期行文案、"那年今天"聚合、删除入口直观（详情页按钮 + 二次确认 + 左滑提示）',
     suites: [
       'EventQuery.filterAndSort',
       'EventQuery.computeStats',
       'EventQuery.badgeColor',
       'EventQuery.dateLine',
       'EventQuery.todayMemories'
-    ]
+    ],
+    checks: ['detail-delete-entry']
   },
   {
     id: 'solar-stepper',

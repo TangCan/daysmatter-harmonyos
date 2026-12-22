@@ -368,6 +368,36 @@ const CHECKS = [
     }
   },
   {
+    id: 'detail-delete-entry',
+    name: '删除入口直观：详情页删除按钮 + 二次确认 + 列表左滑提示',
+    run() {
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      // 1) 详情页必须有可见的删除按钮（不再只依赖隐藏的左滑手势）
+      if (page.indexOf("Button('删除这个日子')") < 0) {
+        problems.push('详情页缺少可见的删除按钮');
+      }
+      // 2) 必须有二次确认状态与确认/取消按钮，防误删
+      if (!/detailConfirmDelete\s*:\s*boolean/.test(page)) {
+        problems.push('缺少删除二次确认状态');
+      }
+      if (page.indexOf("Button('确认删除')") < 0 || page.indexOf("Button('取消')") < 0) {
+        problems.push('删除二次确认缺少确认/取消按钮');
+      }
+      // 3) 确认后必须走删除链路并给出反馈
+      if (page.indexOf('deleteFromDetail()') < 0 || page.indexOf('await this.deleteEvent(ev)') < 0) {
+        problems.push('确认删除未走完整删除链路');
+      }
+      // 4) 列表顶部须提示左滑入口
+      if (page.indexOf('左滑卡片可置顶/删除') < 0) {
+        problems.push('列表缺少左滑删除提示');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '详情页删除 + 二次确认 + 左滑提示齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {

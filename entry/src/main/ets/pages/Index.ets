@@ -128,6 +128,7 @@ struct Index {
   @State showGuide: boolean = false;
   @State detailId: string = '';
   @State detailEv: CountdownEvent = new CountdownEvent();
+  @State detailConfirmDelete: boolean = false;
   @State detailItems: ChecklistItem[] = [];
   @State newItemText: string = '';
   @State showSettings: boolean = false;
@@ -521,6 +522,7 @@ struct Index {
   openDetail(item: CountdownEvent): void {
     this.detailId = item.id;
     this.detailEv = item;
+    this.detailConfirmDelete = false;
     this.detailItems = item.items.map((it: ChecklistItem): ChecklistItem => {
       const c: ChecklistItem = { text: it.text, done: it.done };
       return c;
@@ -530,8 +532,18 @@ struct Index {
 
   closeDetail(): void {
     this.detailId = '';
+    this.detailConfirmDelete = false;
     this.detailItems = [];
     this.newItemText = '';
+  }
+
+  /** 详情页删除：先弹出二次确认，确认后删除并关闭详情 */
+  async deleteFromDetail(): Promise<void> {
+    const ev = this.detailEv;
+    this.detailConfirmDelete = false;
+    this.closeDetail();
+    await this.deleteEvent(ev);
+    this.getUIContext().getPromptAction().showToast({ message: '已删除「' + ev.name + '」' });
   }
 
   editFromDetail(): void {
@@ -1153,6 +1165,15 @@ struct Index {
         .width('100%')
         .height(46)
         .align(Alignment.Start)
+
+        // ---------- 删除入口提示（v1.4.1）----------
+        if (this.events.length > 0) {
+          Text('💡 左滑卡片可置顶/删除，点卡片查看详情并删除')
+            .fontSize(11)
+            .fontColor('#8A8F98')
+            .padding({ left: 16, right: 16, bottom: 2 })
+            .width('100%')
+        }
 
         // ---------- 列表 ----------
         if (this.visibleEvents().length === 0 && !this.showPanel) {
@@ -2892,6 +2913,43 @@ struct Index {
             .justifyContent(FlexAlign.Center)
           }
           .width('100%')
+
+          if (this.detailConfirmDelete) {
+            Column({ space: 8 }) {
+              Text('确定删除「' + this.detailEv.name + '」吗？删除后无法恢复。')
+                .fontSize(12)
+                .fontColor('#C0392B')
+              Row({ space: 10 }) {
+                Button('取消')
+                  .layoutWeight(1)
+                  .height(40)
+                  .backgroundColor('#E8EAED')
+                  .fontColor('#333333')
+                  .onClick(() => {
+                    this.detailConfirmDelete = false;
+                  })
+                Button('确认删除')
+                  .layoutWeight(1)
+                  .height(40)
+                  .backgroundColor('#C0392B')
+                  .fontColor(Color.White)
+                  .onClick(() => {
+                    this.deleteFromDetail();
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+          } else {
+            Button('删除这个日子')
+              .width('100%')
+              .height(40)
+              .backgroundColor('#FDEDEC')
+              .fontColor('#C0392B')
+              .onClick(() => {
+                this.detailConfirmDelete = true;
+              })
+          }
         }
         .width('92%')
         .padding(16)
