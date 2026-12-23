@@ -144,6 +144,7 @@ export class CountdownEvent {
   remindHour: number = 9;   // 提醒送达的小时 0-23（默认 9，兼容旧数据）
   remindMinute: number = 0; // 提醒送达的分钟 0-59（默认 0，兼容旧数据）
   reminderId: number = 0;  // 系统提醒代理分配的 id，0=未安排
+  calendarEventId: number = 0; // Calendar Kit 兜底日程 id，0=未安排（代理提醒受管控时使用）
   items: ChecklistItem[] = [];  // 事件准备清单（待办事项）
   background: string = '';      // 事件照片背景（应用沙箱内的绝对路径，空=无）
   calendarType: number = 0;     // 0=公历（默认，兼容旧数据） 1=农历
@@ -166,6 +167,7 @@ export class CountdownEvent {
     e.remindHour = normalizeRemindHour(obj.remindHour);
     e.remindMinute = normalizeRemindMinute(obj.remindMinute);
     e.reminderId = obj.reminderId !== undefined ? obj.reminderId : 0;
+    e.calendarEventId = obj.calendarEventId !== undefined ? obj.calendarEventId : 0;
     if (obj.items !== undefined && Array.isArray(obj.items)) {
       e.items = obj.items.map((it: ChecklistItem): ChecklistItem => {
         const c: ChecklistItem = { text: it.text, done: it.done === true };

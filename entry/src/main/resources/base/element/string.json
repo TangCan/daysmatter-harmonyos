@@ -19,6 +19,10 @@
     {
       "name": "widget_card_desc",
       "value": "显示最近的倒数日事件"
+    },
+    {
+      "name": "permission_calendar_reason",
+      "value": "用于在系统日历中创建「记得那天」独立提醒日程，到点通知您"
     }
   ]
 }

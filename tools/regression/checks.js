@@ -398,6 +398,41 @@ const CHECKS = [
     }
   },
   {
+    id: 'calendar-reminder-fallback',
+    name: '提醒双轨：代理提醒管控 1700002 识别 + Calendar Kit 兜底',
+    run() {
+      const sched = stripComments(read('entry/src/main/ets/common/ReminderScheduler.ets'));
+      const cal = stripComments(read('entry/src/main/ets/common/CalendarReminder.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const mod = read('entry/src/main/module.json5');
+      const problems = [];
+      if (cal.indexOf('AGENT_REMINDER_RESTRICTED_CODE = 1700002') < 0) {
+        problems.push('缺少代理提醒系统管控错误码 1700002 定义');
+      }
+      if (sched.indexOf('ReminderScheduler.lastErrorCode =') < 0) {
+        problems.push('scheduleFor 未记录 publishReminder 系统错误码（仍静默吞掉）');
+      }
+      if (sched.indexOf('scheduleWithFallback') < 0 || sched.indexOf('CalendarReminder.upsert') < 0) {
+        problems.push('缺少代理提醒受管控时的日历日程降级');
+      }
+      if (sched.indexOf('static async cancelAll') < 0 || sched.indexOf('CalendarReminder.remove') < 0) {
+        problems.push('取消提醒未同步清理日历日程');
+      }
+      if (cal.indexOf('enableReminder: true') < 0 || cal.indexOf('reminderTime: [0]') < 0) {
+        problems.push('日历账户未开启提醒或日程未设置准点提醒');
+      }
+      if (mod.indexOf('ohos.permission.WRITE_CALENDAR') < 0 || mod.indexOf('ohos.permission.READ_CALENDAR') < 0) {
+        problems.push('module.json5 未声明日历读写权限');
+      }
+      if (page.indexOf('scheduleWithFallback') < 0 || page.indexOf('CalendarReminder.remove') < 0) {
+        problems.push('页面保存/删除链路未接入双轨提醒');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '1700002 识别 + 日历兜底 + 清理链路齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {

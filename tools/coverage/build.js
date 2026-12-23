@@ -21,6 +21,7 @@ const KIT_STUBS = {
   '@kit.FormKit': path.join(STUBS, 'kit-form.js'),
   '@kit.PerformanceAnalysisKit': path.join(STUBS, 'kit-hilog.js'),
   '@kit.BackgroundTasksKit': path.join(STUBS, 'kit-reminder.js'),
+  '@kit.CalendarKit': path.join(STUBS, 'kit-calendar.js'),
   '@kit.NotificationKit': path.join(STUBS, 'kit-notification.js'),
   '@kit.CoreFileKit': path.join(STUBS, 'kit-file.js'),
   '@kit.ArkTS': path.join(STUBS, 'kit-arkts.js')

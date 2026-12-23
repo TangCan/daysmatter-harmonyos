@@ -24,6 +24,7 @@ function freshState() {
       cancelled: [],
       failPublish: false,
       failCancel: false,
+      restricted: false,
       nextId: 100
     },
     notify: {
@@ -43,6 +44,14 @@ function freshState() {
       selectOptions: null,
       throwOnSave: false,
       throwOnSelect: false
+    },
+    calendar: {
+      events: new Map(),
+      nextId: 10000,
+      accounts: [],
+      granted: true,
+      config: null,
+      failUpsert: false
     },
     logs: []
   };

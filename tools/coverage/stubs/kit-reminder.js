@@ -10,6 +10,12 @@ const ReminderType = {
 const reminderAgentManager = {
   ReminderType,
   async publishReminder(request) {
+    // 约定：restricted=true 模拟华为管控（错误码 1700002，配额视为 0）
+    if (state.reminders.restricted) {
+      const err = new Error('reminder restricted by system');
+      err.code = 1700002;
+      throw err;
+    }
     // 约定：标题包含 __fail__ 时模拟系统拒绝发布
     if (state.reminders.failPublish || (request.title && request.title.indexOf('__fail__') >= 0)) {
       throw new Error('mock publishReminder failure');

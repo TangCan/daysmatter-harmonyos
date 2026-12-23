@@ -6,6 +6,7 @@ import pinLockTest from './PinLock.test';
 import eventStoreTest from './EventStore.test';
 import cardSyncTest from './CardSync.test';
 import reminderSchedulerTest from './ReminderScheduler.test';
+import calendarReminderTest from './CalendarReminder.test';
 import dataBackupTest from './DataBackup.test';
 import historyTodayTest from './HistoryToday.test';
 import customCategoryTest from './CustomCategory.test';
@@ -21,6 +22,7 @@ export default function testsuite() {
   eventStoreTest();
   cardSyncTest();
   reminderSchedulerTest();
+  calendarReminderTest();
   dataBackupTest();
   historyTodayTest();
   customCategoryTest();

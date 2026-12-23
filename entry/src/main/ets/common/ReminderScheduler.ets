@@ -7,16 +7,26 @@
  *   调用 reconcile() 按 effectiveDate 重排到"下一次"公历日期（根治跨年提醒日漂移）
  * - 一次性事件过期后忽略：触发时间已过则不安排，reconcile 时清理残留提醒
  * - 全部为本地通知，不涉及任何网络与个人信息
+ * - 双轨：代理提醒受华为管控（错误码 1700002）时，自动降级到 CalendarReminder 日历日程
  */
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { common } from '@kit.AbilityKit';
+import type { BusinessError } from '@kit.BasicServicesKit';
 import {
   CountdownEvent, effectiveDate, daysToEvent,
   normalizeRemindHour, normalizeRemindMinute
 } from '../model/CountdownEvent';
+import { CalendarReminder, isAgentReminderRestricted } from './CalendarReminder';
 
 export class ReminderScheduler {
+  /** 最近一次 publishReminder 的系统错误码，0=无错误（用于识别系统管控 1700002） */
+  static lastErrorCode: number = 0;
+
+  /** 代理提醒是否因系统管控不可用（未开通「后台代理提醒」开放能力权益） */
+  static isRestrictedBySystem(): boolean {
+    return isAgentReminderRestricted(ReminderScheduler.lastErrorCode);
+  }
   /**
    * 事件当前是否"已过期"（一次性事件且目标日已过；每年重复事件永不过期）
    * 抽成独立函数便于单测与策略复用。
@@ -117,10 +127,42 @@ export class ReminderScheduler {
     }
     try {
       const id = await reminderAgentManager.publishReminder(request);
+      ReminderScheduler.lastErrorCode = 0;
       return id;
     } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      ReminderScheduler.lastErrorCode = typeof e.code === 'number' ? e.code : -1;
       return 0;
     }
+  }
+
+  /**
+   * 安排提醒（代理提醒优先，受管控时自动降级到日历日程）。
+   * 返回 >0 表示已安排成功（代理提醒 id 或日历日程 id），0=未安排。
+   * 会写回 item.reminderId / item.calendarEventId 供持久化与取消使用。
+   */
+  static async scheduleWithFallback(context: common.UIAbilityContext, item: CountdownEvent): Promise<number> {
+    const rid = await ReminderScheduler.scheduleFor(context, item);
+    if (rid > 0) {
+      // 权益已开通：清理历史上降级写入的日历日程，避免重复提醒
+      if (item.calendarEventId > 0) {
+        await CalendarReminder.remove(context, item.calendarEventId);
+        item.calendarEventId = 0;
+      }
+      item.reminderId = rid;
+      return rid;
+    }
+    if (!ReminderScheduler.isRestrictedBySystem()) {
+      // 非管控原因（过期、未授权、非法日期）：不走日历兜底
+      return 0;
+    }
+    const eid = await CalendarReminder.upsert(context, item);
+    if (eid > 0) {
+      item.calendarEventId = eid;
+      item.reminderId = 0;
+      return eid;
+    }
+    return 0;
   }
 
   /**
@@ -137,22 +179,32 @@ export class ReminderScheduler {
     }
   }
 
+  /** 同时取消代理提醒与日历兜底日程 */
+  static async cancelAll(context: common.UIAbilityContext, item: CountdownEvent): Promise<void> {
+    await ReminderScheduler.cancel(item.reminderId);
+    item.reminderId = 0;
+    if (item.calendarEventId > 0) {
+      await CalendarReminder.remove(context, item.calendarEventId);
+      item.calendarEventId = 0;
+    }
+  }
+
   /**
    * 对账重排：应用启动/回前台时调用，修正所有提醒安排。
-   * - 过期的一次性事件：取消残留提醒并清零 reminderId（过期即忽略）
+   * - 过期的一次性事件：取消残留提醒并清零 id（过期即忽略）
    * - 农历每年重复：先取消旧提醒，再按最新 effectiveDate 安排到"下一次"公历日
    *   （这是根治农历生日跨年提醒日期漂移的关键步骤）
-   * - 其余事件：若尚未安排（reminderId=0）则补排；已安排且未过期则保持不动
-   * 返回是否有事件的 reminderId 发生变化（调用方据此决定是否持久化）。
+   * - 其余事件：若尚未安排则补排；已安排且未过期则保持不动
+   * - 代理提醒受管控时统一降级到 CalendarReminder 日历日程
+   * 返回是否有事件的提醒 id 发生变化（调用方据此决定是否持久化）。
    */
   static async reconcile(context: common.UIAbilityContext, events: CountdownEvent[]): Promise<boolean> {
     let changed = false;
     for (const item of events) {
       // 不提醒模式：清掉可能残留的提醒
       if (item.remindMode === 0) {
-        if (item.reminderId > 0) {
-          await ReminderScheduler.cancel(item.reminderId);
-          item.reminderId = 0;
+        if (item.reminderId > 0 || item.calendarEventId > 0) {
+          await ReminderScheduler.cancelAll(context, item);
           changed = true;
         }
         continue;
@@ -160,9 +212,8 @@ export class ReminderScheduler {
 
       // 过期一次性事件：忽略并清理
       if (ReminderScheduler.isExpired(item)) {
-        if (item.reminderId > 0) {
-          await ReminderScheduler.cancel(item.reminderId);
-          item.reminderId = 0;
+        if (item.reminderId > 0 || item.calendarEventId > 0) {
+          await ReminderScheduler.cancelAll(context, item);
           changed = true;
         }
         continue;
@@ -170,24 +221,18 @@ export class ReminderScheduler {
 
       // 农历每年重复：无系统 repeat 兜底，每次对账都按"下一次"重排，避免日期漂移
       if (item.calendarType === 1 && item.repeatYearly) {
-        if (item.reminderId > 0) {
-          await ReminderScheduler.cancel(item.reminderId);
-          item.reminderId = 0;
-          changed = true;
-        }
-        const rid = await ReminderScheduler.scheduleFor(context, item);
-        if (rid > 0) {
-          item.reminderId = rid;
+        await ReminderScheduler.cancelAll(context, item);
+        const id = await ReminderScheduler.scheduleWithFallback(context, item);
+        if (id > 0) {
           changed = true;
         }
         continue;
       }
 
       // 公历重复 / 一次性未过期：已有有效提醒则保持，未安排则补排
-      if (item.reminderId <= 0) {
-        const rid = await ReminderScheduler.scheduleFor(context, item);
-        if (rid > 0) {
-          item.reminderId = rid;
+      if (item.reminderId <= 0 && item.calendarEventId <= 0) {
+        const id = await ReminderScheduler.scheduleWithFallback(context, item);
+        if (id > 0) {
           changed = true;
         }
       }

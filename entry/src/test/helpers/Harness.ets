@@ -37,7 +37,17 @@ export interface MockState {
   notify: MockNotify;
   fs: MockFs;
   picker: MockPicker;
+  calendar: MockCalendar;
   logs: Object[];
+}
+
+export interface MockCalendar {
+  events: Map<number, Object>;
+  nextId: number;
+  accounts: Object[];
+  granted: boolean;
+  config: Object | null;
+  failUpsert: boolean;
 }
 
 export interface MockFail {
@@ -58,6 +68,9 @@ export interface MockForms {
 export interface MockReminders {
   published: ReminderRequestMock[];
   cancelled: number[];
+  failPublish: boolean;
+  failCancel: boolean;
+  restricted: boolean;
   nextId: number;
 }
 

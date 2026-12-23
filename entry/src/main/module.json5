@@ -14,8 +14,25 @@
     "pages": "$profile:main_pages",
     "requestPermissions": [
       {
-        // 本地提醒通知（系统级日历提醒，普通权限，不涉及个人信息）
+        // 系统代理提醒（受华为开放能力管控，未开通时自动降级到日历提醒）
         "name": "ohos.permission.PUBLISH_AGENT_REMINDER"
+      },
+      {
+        // 兜底提醒：向本应用专属的日历账户写入带提醒的日程
+        "name": "ohos.permission.READ_CALENDAR",
+        "reason": "$string:permission_calendar_reason",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.WRITE_CALENDAR",
+        "reason": "$string:permission_calendar_reason",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
       }
     ],
     "abilities": [

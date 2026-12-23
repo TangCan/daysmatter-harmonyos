@@ -65,6 +65,7 @@ import {
 import { DataBackup } from '../common/DataBackup';
 import { CardSync } from '../common/CardSync';
 import { ReminderScheduler } from '../common/ReminderScheduler';
+import { CalendarReminder } from '../common/CalendarReminder';
 import { DayTemplate, DAY_TEMPLATES, templateTargetDate } from '../common/FestivalTemplates';
 import { common } from '@kit.AbilityKit';
 import { componentSnapshot } from '@kit.ArkUI';
@@ -353,12 +354,14 @@ struct Index {
     }
     const editing = this.editingId.length > 0;
     let savedId = '';
-    // 记下旧提醒 id：编辑时需要先取消旧提醒再重新安排
+    // 记下旧提醒 id（含日历兜底日程 id）：编辑时需要先取消旧提醒再重新安排
     let oldReminderId = 0;
+    let oldCalendarEventId = 0;
     if (editing) {
       savedId = this.editingId;
       const prev = this.events.find((e: CountdownEvent) => e.id === this.editingId);
       oldReminderId = prev !== undefined ? prev.reminderId : 0;
+      oldCalendarEventId = prev !== undefined ? prev.calendarEventId : 0;
     }
 
     if (editing) {
@@ -376,6 +379,7 @@ struct Index {
         updated.remindHour = normalizeRemindHour(this.formRemindHour);
         updated.remindMinute = normalizeRemindMinute(this.formRemindMinute);
         updated.reminderId = 0;
+        updated.calendarEventId = 0;
         this.applyCalendarFields(updated);
         return updated;
       });
@@ -398,19 +402,19 @@ struct Index {
     }
     this.closePanel();
 
-    // 同步系统提醒：取消旧提醒 → 按新模式重新安排
+    // 同步系统提醒：取消旧提醒（含日历日程）→ 按新模式重新安排（代理提醒优先，受管控降级日历）
     await ReminderScheduler.cancel(oldReminderId);
+    await CalendarReminder.remove(this.context, oldCalendarEventId);
     const saved = this.events.find((e: CountdownEvent) => e.id === savedId);
     if (saved !== undefined && saved.remindMode > 0) {
-      const rid = await ReminderScheduler.scheduleFor(this.context, saved);
-      saved.reminderId = rid;
+      const id = await ReminderScheduler.scheduleWithFallback(this.context, saved);
       // 明确告知提醒排到了哪天几点；未排上时也给出提示，避免"静默降级"让用户误以为已设
       const timeLabel = remindTimeText(saved.remindHour, saved.remindMinute);
       const dayLabel = this.remindDateLabel(saved);
       this.getUIContext().getPromptAction().showToast({
-        message: rid > 0
+        message: id > 0
           ? `已设 ${dayLabel} ${timeLabel} 提醒`
-          : '提醒未生效：日期已过或通知未授权'
+          : '提醒未生效：日期已过或日历/通知权限未授权'
       });
     }
     await EventStore.save(this.context, this.events);
@@ -447,7 +451,7 @@ struct Index {
 
   async deleteEvent(item: CountdownEvent): Promise<void> {
     this.events = this.events.filter((e: CountdownEvent) => e.id !== item.id);
-    await ReminderScheduler.cancel(item.reminderId);
+    await ReminderScheduler.cancelAll(this.context, item);
     await EventStore.save(this.context, this.events);
     await CardSync.updateAllCards(this.context, this.events);
   }
@@ -833,11 +837,11 @@ struct Index {
       this.backupMsg = msg;
       if (msg.startsWith('导入完成')) {
         await this.reload();
-        // 导入后按新模式重排全部提醒
+        // 导入后按新模式重排全部提醒（代理提醒优先，受管控降级日历）
         for (const e of this.events) {
           if (e.remindMode > 0) {
-            const rid = await ReminderScheduler.scheduleFor(this.context, e);
-            e.reminderId = rid;
+            await ReminderScheduler.cancelAll(this.context, e);
+            await ReminderScheduler.scheduleWithFallback(this.context, e);
           }
         }
         await EventStore.save(this.context, this.events);
