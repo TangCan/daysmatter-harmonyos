@@ -17,7 +17,7 @@ const FEATURES = [
     name: '日子增删改查',
     category: '核心',
     desc: '新建/编辑/删除日子，分类、备注、置顶、图片背景等字段持久化与旧数据兼容',
-    suites: ['CountdownEvent.fromJson', 'CountdownEvent.categoryOption', 'EventStore.事件读写']
+    suites: ['CountdownEvent.fromJson', 'CountdownEvent.categoryOption', 'EventStore.事件读写', 'CountdownEvent.字段兼容']
   },
   {
     id: 'countdown-calc',
@@ -149,6 +149,54 @@ const FEATURES = [
     category: '合规',
     desc: '首次启动导览标记、隐私同意状态持久化',
     suites: ['EventStore.功能导览标记', 'EventStore.隐私同意状态']
+  },
+  {
+    id: 'leap-policy',
+    name: '闰月策略',
+    category: '差异化',
+    desc: '农历生日闰月三策略（按常规月/只在闰月/顺延下个平月）与未来 20 年公历换算表',
+    suites: ['LunarCalendar.闰月策略'],
+    checks: ['leap-policy-supported']
+  },
+  {
+    id: 'multi-lead-reminder',
+    name: '多档提前提醒',
+    category: '系统集成',
+    desc: '0/1/3/7/14/30 天提前提醒，代理提醒与日历兜底统一提前量推导，兼容旧 remindMode',
+    suites: ['ReminderScheduler.多档提前'],
+    checks: ['multi-lead-reminder']
+  },
+  {
+    id: 'ics-import-export',
+    name: '日历文件导入导出',
+    category: '数据',
+    desc: '标准 .ics/.vcs 导入导出、转义与折行、RRULE、扩展属性无损往返、双重去重合并',
+    suites: ['CalendarImportExport.解析与导出'],
+    checks: ['ics-import-export']
+  },
+  {
+    id: 'search-and-group',
+    name: '搜索与标签分组',
+    category: '核心',
+    desc: '标题/备注/关联人/标签/分类搜索，按分类或标签分组视图',
+    suites: ['EventQuery.搜索与分组'],
+    checks: ['search-and-group']
+  },
+  {
+    id: 'relation-milestone',
+    name: '关系维度里程碑',
+    category: '核心',
+    desc: '关联人自动派生 100/200/300/520/1000/1314 天与 1/2/3/5/10 周年里程碑',
+    suites: ['CountdownEvent.关系里程碑'],
+    checks: ['relation-milestone']
+  },
+  {
+    id: 'pc-responsive-layout',
+    name: 'PC/2in1 响应式适配',
+    category: '系统集成',
+    desc: '窗口尺寸断点、大屏居中与编辑面板限宽、窗口最小尺寸限制、键鼠友好布局',
+    suites: [],
+    checks: ['pc-responsive-layout']
   },
   {
     id: 'app-package',

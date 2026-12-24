@@ -9,7 +9,8 @@
 import { calendarManager } from '@kit.CalendarKit';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import {
-  CountdownEvent, effectiveDate, normalizeRemindHour, normalizeRemindMinute
+  CountdownEvent, effectiveDate, leadDaysOf,
+  normalizeRemindHour, normalizeRemindMinute
 } from '../model/CountdownEvent';
 
 export const CALENDAR_ACCOUNT_NAME = 'DaysMatterReminder';
@@ -25,7 +26,7 @@ export function isAgentReminderRestricted(code: number): boolean {
 /**
  * 计算提醒触发时刻（纯函数，便于单测）：
  * - 目标日取 effectiveDate（农历按当年换算结果）
- * - remindMode=2 提前一天
+ * - leadDaysOf(item) 支持 0/1/3/7/14/30 天提前量（旧 remindMode=2 推导为 1 天）
  * - 时分取事件自定义值，缺省/越界回落 09:00
  */
 export function reminderTriggerTime(item: CountdownEvent, now: Date = new Date()): Date | undefined {
@@ -43,8 +44,9 @@ export function reminderTriggerTime(item: CountdownEvent, now: Date = new Date()
     return undefined;
   }
   const date = new Date(y, m - 1, d);
-  if (item.remindMode === 2) {
-    date.setDate(date.getDate() - 1);
+  const lead = leadDaysOf(item);
+  if (lead > 0) {
+    date.setDate(date.getDate() - lead);
   }
   date.setHours(normalizeRemindHour(item.remindHour), normalizeRemindMinute(item.remindMinute), 0, 0);
   if (date.getTime() <= now.getTime()) {

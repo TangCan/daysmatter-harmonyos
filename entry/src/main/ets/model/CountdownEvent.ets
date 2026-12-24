@@ -1,7 +1,12 @@
 /**
  * 倒数日数据模型
  */
-import { lunarBirthdayInYear, lunarMonthText, lunarDayText } from './LunarCalendar';
+import {
+  lunarBirthdayInYearWithPolicy,
+  normalizeLeapPolicy,
+  lunarMonthText,
+  lunarDayText
+} from './LunarCalendar';
 export interface CategoryOption {
   key: string;
   label: string;
@@ -123,6 +128,96 @@ export function remindTimeText(hour: number, minute: number): string {
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
 }
 
+// ==================== 多档提前提醒（v1.5.0） ====================
+
+export const REMIND_LEAD_DAYS: number[] = [0, 1, 3, 7, 14, 30];
+
+export interface RemindLeadOption {
+  days: number;
+  label: string;
+}
+
+export const REMIND_LEAD_OPTIONS: RemindLeadOption[] = [
+  { days: 0, label: '当天' },
+  { days: 1, label: '提前1天' },
+  { days: 3, label: '提前3天' },
+  { days: 7, label: '提前1周' },
+  { days: 14, label: '提前2周' },
+  { days: 30, label: '提前1个月' }
+];
+
+/** 提前天数归一化：仅接受候选集合中的整数，否则回落当天 0 */
+export function normalizeRemindLeadDays(v: number | undefined): number {
+  if (v === undefined || !Number.isInteger(v)) {
+    return 0;
+  }
+  for (const d of REMIND_LEAD_DAYS) {
+    if (d === v) {
+      return d;
+    }
+  }
+  return 0;
+}
+
+/** 提前量中文文案，如 7 → '提前 7 天'，0 → '当天' */
+export function remindLeadText(days: number): string {
+  const d = normalizeRemindLeadDays(days);
+  return d === 0 ? '当天' : `提前 ${d} 天`;
+}
+
+/** 事件实际提前天数：新字段 >0 优先；0 时兼容旧 remindMode（2=提前1天） */
+export function leadDaysOf(item: CountdownEvent): number {
+  if (item.remindLeadDays !== undefined && item.remindLeadDays > 0
+    && REMIND_LEAD_DAYS.indexOf(item.remindLeadDays) >= 0) {
+    return item.remindLeadDays;
+  }
+  return item.remindMode === 2 ? 1 : 0;
+}
+
+/** 标签列表归一化：去重、去空、限长，最多 8 个 */
+export function normalizeTags(raw: string | string[] | undefined): string[] {
+  const src: string[] = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      src.push(raw[i]);
+    }
+  } else if (typeof raw === 'string') {
+    const text: string = raw;
+    let buf: string = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charAt(i);
+      if (ch === ',' || ch === '，' || ch === '、' || ch === ' ' || ch === ';' || ch === '；') {
+        if (buf.length > 0) {
+          src.push(buf);
+          buf = '';
+        }
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf.length > 0) {
+      src.push(buf);
+    }
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of src) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const t = item.trim().slice(0, 10);
+    if (t.length === 0 || seen.has(t)) {
+      continue;
+    }
+    seen.add(t);
+    out.push(t);
+    if (out.length >= 8) {
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * 事件准备清单条目
  */
@@ -150,7 +245,11 @@ export class CountdownEvent {
   calendarType: number = 0;     // 0=公历（默认，兼容旧数据） 1=农历
   lunarMonth: number = 0;       // 农历月 1-12（calendarType=1 时有效）
   lunarDay: number = 0;         // 农历日 1-30
-  lunarIsLeap: boolean = false; // 出生农历日期是否落在闰月（生日场景仍按常规月过）
+  lunarIsLeap: boolean = false; // 出生农历日期是否落在闰月
+  lunarLeapPolicy: string = 'normal-month'; // 闰月策略（v1.5.0，旧数据默认按常规月过）
+  remindLeadDays: number = 0;   // 提前天数 0/1/3/7/14/30（v1.5.0，旧数据由 remindMode 推导）
+  relationPerson: string = '';  // 关联人，用于自动派生关系里程碑（v1.5.0）
+  tags: string[] = [];          // 自定义标签，用于分组与搜索（v1.5.0）
 
   static fromJson(obj: CountdownEvent): CountdownEvent {
     const e = new CountdownEvent();
@@ -180,6 +279,13 @@ export class CountdownEvent {
     e.lunarMonth = obj.lunarMonth !== undefined ? obj.lunarMonth : 0;
     e.lunarDay = obj.lunarDay !== undefined ? obj.lunarDay : 0;
     e.lunarIsLeap = obj.lunarIsLeap === true;
+    // v1.5.0 新字段：全部带旧数据默认值，不破坏 v1.4.2 及更早备份
+    e.lunarLeapPolicy = normalizeLeapPolicy(obj.lunarLeapPolicy);
+    e.remindLeadDays = obj.remindLeadDays !== undefined && obj.remindLeadDays > 0
+      ? normalizeRemindLeadDays(obj.remindLeadDays)
+      : (e.remindMode === 2 ? 1 : 0);
+    e.relationPerson = typeof obj.relationPerson === 'string' ? obj.relationPerson.trim().slice(0, 24) : '';
+    e.tags = normalizeTags(obj.tags);
     return e;
   }
 }
@@ -210,14 +316,15 @@ export function formatDate(d: Date): string {
  * 例：生日 1990-05-20，今天 2026-10-01 → 返回 2027-05-20
  */
 export function effectiveDate(item: CountdownEvent): string {
-  // 农历事件：按农历月日找"今天或之后"的下一次公历日期
-  // 生日策略：只过第一个常规月（忽略闰月），小月无三十时退到廿九
+  // 农历事件：按农历月日与闰月策略找"今天或之后"的下一次公历日期
+  // 策略见 LunarCalendar.lunarBirthdayInYearWithPolicy；leap-only 需跨多个平年找下一个闰月年
   if (item.calendarType === 1 && item.lunarMonth >= 1 && item.lunarMonth <= 12
     && item.lunarDay >= 1 && item.lunarDay <= 30 && item.repeatYearly) {
     const now = new Date();
     const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    for (let year = now.getFullYear(); year <= now.getFullYear() + 2; year++) {
-      const ds = lunarBirthdayInYear(item.lunarMonth, item.lunarDay, year);
+    for (let year = now.getFullYear(); year <= now.getFullYear() + 20 && year <= 2100; year++) {
+      const ds = lunarBirthdayInYearWithPolicy(
+        item.lunarMonth, item.lunarDay, year, item.lunarLeapPolicy, item.lunarIsLeap);
       if (ds.length === 0) {
         continue;
       }
@@ -282,6 +389,9 @@ export interface Milestone {
 
 // 固定的天数里程碑节点
 const MILESTONE_DAYS: number[] = [30, 100, 200, 365, 500, 1000, 1500, 2000, 3000, 5000, 10000];
+// 关系维度里程碑（v1.5.0）：填写关联人后自动派生
+export const RELATION_MILESTONE_DAYS: number[] = [100, 200, 300, 520, 1000, 1314];
+export const RELATION_MILESTONE_YEARS: number[] = [1, 2, 3, 5, 10];
 
 /**
  * 距原始日期已过的天数（正数=已过 X 天）
@@ -334,6 +444,31 @@ export function milestoneList(item: CountdownEvent): Milestone[] {
     const date = new Date(y + k, m - 1, d);
     const label = isBirthday ? `满 ${k} 岁` : `${k} 周年`;
     push(label, date);
+  }
+
+  // 关联人维度：自动派生「和谁一起」的里程碑，避免为同一人重复建多条事件
+  const who = item.relationPerson;
+  if (who.length > 0) {
+    const pushRelation = (label: string, date: Date): void => {
+      const ds = formatDate(date);
+      const exist = list.find((ms: Milestone) => ms.dateStr === ds);
+      if (exist !== undefined) {
+        // 同一天已有基础里程碑：合并文案而不是丢弃关系节点
+        if (exist.label.indexOf(label) < 0) {
+          exist.label = `${exist.label} · ${label}`;
+        }
+        return;
+      }
+      push(label, date);
+    };
+    for (const days of RELATION_MILESTONE_DAYS) {
+      const date = new Date(base.getTime() + days * 86400000);
+      pushRelation(`和${who} ${days} 天`, date);
+    }
+    for (const years of RELATION_MILESTONE_YEARS) {
+      const date = new Date(y + years, m - 1, d);
+      pushRelation(`和${who} ${years} 周年`, date);
+    }
   }
 
   list.sort((a: Milestone, b: Milestone) => a.dateStr.localeCompare(b.dateStr));

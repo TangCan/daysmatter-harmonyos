@@ -214,15 +214,122 @@ export function lunarToSolar(y: number, m: number, d: number, isLeap: boolean): 
  * （如腊月三十遇到小月），退到该月最后一天。
  */
 export function lunarBirthdayInYear(lunarMonthNum: number, lunarDayNum: number, solarYear: number): string {
+  return lunarBirthdayInYearWithPolicy(lunarMonthNum, lunarDayNum, solarYear, 'normal-month', false);
+}
+
+// ==================== 闰月策略（v1.5.0） ====================
+
+/** 闰月生日策略：
+ * - normal-month：按常规月过（默认，兼容旧数据）
+ * - leap-only：只在当年恰好闰该月时过闰月；无闰月的年份跳过
+ * - next-normal：当年闰该月时顺延到闰月之后的下一个常规月过；无闰月时按常规月过
+ */
+export type LunarLeapPolicy = 'normal-month' | 'leap-only' | 'next-normal';
+
+export const LUNAR_LEAP_POLICIES: LunarLeapPolicy[] = ['normal-month', 'leap-only', 'next-normal'];
+
+export interface LeapPolicyOption {
+  key: LunarLeapPolicy;
+  label: string;
+}
+
+export const LEAP_POLICY_OPTIONS: LeapPolicyOption[] = [
+  { key: 'normal-month', label: '按常规月过' },
+  { key: 'leap-only', label: '只在闰月过' },
+  { key: 'next-normal', label: '顺延到下个平月' }
+];
+
+/** 闰月策略归一化：非法值回落默认策略 */
+export function normalizeLeapPolicy(v: string | undefined): LunarLeapPolicy {
+  if (v === 'leap-only' || v === 'next-normal' || v === 'normal-month') {
+    return v;
+  }
+  return 'normal-month';
+}
+
+/** 闰月策略中文文案 */
+export function leapPolicyText(v: string | undefined): string {
+  const p: LunarLeapPolicy = normalizeLeapPolicy(v);
+  const found = LEAP_POLICY_OPTIONS.find((o: LeapPolicyOption) => o.key === p);
+  return found !== undefined ? found.label : '按常规月过';
+}
+
+/** 农历 y 年是否闰 m 月 */
+export function hasLeapMonthInYear(y: number, m: number): boolean {
+  return leapMonth(y) === m && m >= 1 && m <= 12;
+}
+
+/** 按策略求某个农历月日在指定公历年份里对应的公历日期；无闰月可过时返回空串 */
+export function lunarBirthdayInYearWithPolicy(
+  lunarMonthNum: number,
+  lunarDayNum: number,
+  solarYear: number,
+  policyValue: string | undefined,
+  birthIsLeap: boolean
+): string {
   if (solarYear < MIN_YEAR || solarYear > MAX_YEAR || lunarMonthNum < 1 || lunarMonthNum > 12) {
     return '';
   }
-  let day = lunarDayNum;
-  const maxDay = monthDays(solarYear, lunarMonthNum);
-  if (day > maxDay) {
-    day = maxDay; // 小月没有三十，退到廿九
+  const p: LunarLeapPolicy = normalizeLeapPolicy(policyValue);
+  const leapHere: boolean = leapMonth(solarYear) === lunarMonthNum;
+
+  // 只在闰月过：当年不闰该月则跳过；闰该月时取闰月日期
+  if (p === 'leap-only') {
+    if (!leapHere) {
+      return '';
+    }
+    const maxLeap = leapDays(solarYear);
+    const ld = Math.min(Math.max(1, lunarDayNum), maxLeap);
+    return lunarToSolar(solarYear, lunarMonthNum, ld, true);
   }
+
+  // 闰月顺延：当年有闰该月时，在闰月后的下一个常规月过（腊月则次年正月）
+  if (p === 'next-normal' && leapHere) {
+    let ty = solarYear;
+    let tm = lunarMonthNum + 1;
+    if (tm > 12) {
+      tm = 1;
+      ty += 1;
+    }
+    if (ty > MAX_YEAR) {
+      return '';
+    }
+    const maxDay = monthDays(ty, tm);
+    const nd = Math.min(Math.max(1, lunarDayNum), maxDay);
+    return lunarToSolar(ty, tm, nd, false);
+  }
+
+  // 默认：按常规月过（忽略闰月），小月无三十退到月末
+  const day = Math.min(Math.max(1, lunarDayNum), monthDays(solarYear, lunarMonthNum));
   return lunarToSolar(solarYear, lunarMonthNum, day, false);
+}
+
+export interface LeapPreviewItem {
+  year: number;
+  solar: string;
+  leapYear: boolean;
+}
+
+/** 未来若干年的农历生日公历换算表（第 1 项从 fromYear 起） */
+export function lunarLeapPreview(
+  lunarMonthNum: number,
+  lunarDayNum: number,
+  policyValue: string | undefined,
+  birthIsLeap: boolean,
+  fromYear: number,
+  count: number
+): LeapPreviewItem[] {
+  const out: LeapPreviewItem[] = [];
+  const years = Math.max(0, Math.min(count, 40));
+  for (let i = 0; i < years; i++) {
+    const y = fromYear + i;
+    const solar = lunarBirthdayInYearWithPolicy(lunarMonthNum, lunarDayNum, y, policyValue, birthIsLeap);
+    if (solar.length > 0) {
+      const item: LeapPreviewItem = { year: y, solar: solar, leapYear: hasLeapMonthInYear(y, lunarMonthNum) };
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /** 农历月中文：正/二/…/十/冬/腊 */

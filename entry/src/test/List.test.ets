@@ -12,6 +12,7 @@ import historyTodayTest from './HistoryToday.test';
 import customCategoryTest from './CustomCategory.test';
 import lunarCalendarTest from './LunarCalendar.test';
 import edgeCaseTest from './EdgeCase.test';
+import v150FeaturesTest from './V150Features.test';
 
 export default function testsuite() {
   countdownEventTest();
@@ -28,4 +29,5 @@ export default function testsuite() {
   customCategoryTest();
   lunarCalendarTest();
   edgeCaseTest();
+  v150FeaturesTest();
 }

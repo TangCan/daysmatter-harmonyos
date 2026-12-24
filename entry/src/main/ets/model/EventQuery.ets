@@ -37,7 +37,11 @@ export function filterAndSort(events: CountdownEvent[], filter: string, keyword:
   const kw = keyword.trim().toLowerCase();
   if (kw.length > 0) {
     list = list.filter((e: CountdownEvent) =>
-      e.name.toLowerCase().includes(kw) || e.note.toLowerCase().includes(kw));
+      e.name.toLowerCase().includes(kw)
+      || e.note.toLowerCase().includes(kw)
+      || e.relationPerson.toLowerCase().includes(kw)
+      || e.tags.some((t: string) => t.toLowerCase().includes(kw))
+      || optionOf(e.category, []).label.toLowerCase().includes(kw));
   }
   const result = list.slice();
   result.sort((a: CountdownEvent, b: CountdownEvent) => {
@@ -209,4 +213,77 @@ export function todayMemories(events: CountdownEvent[], now: Date): CountdownEve
   return events.filter((e: CountdownEvent) => {
     return e.targetDate.length >= 10 && e.targetDate.substring(5) === md && daysBetween(e.targetDate) < 0;
   });
+}
+
+// ==================== 标签分组视图（v1.5.0） ====================
+
+export interface EventGroup {
+  key: string;
+  label: string;
+  events: CountdownEvent[];
+}
+
+/**
+ * 按分类或标签分组；groupBy='none' 返回单一分组。
+ * 多标签事件会出现在每个所属标签组中；无标签事件归入「未标记」。
+ */
+export function groupEvents(
+  events: CountdownEvent[],
+  groupBy: string,
+  custom?: CategoryOption[]
+): EventGroup[] {
+  const cats: CategoryOption[] = custom !== undefined ? custom : [];
+  const buckets = new Map<string, EventGroup>();
+  const ensure = (key: string, label: string): EventGroup => {
+    let g = buckets.get(key);
+    if (g === undefined) {
+      g = { key: key, label: label, events: [] };
+      buckets.set(key, g);
+    }
+    return g;
+  };
+
+  if (groupBy === 'category') {
+    for (const e of events) {
+      const opt = optionOf(e.category, cats);
+      ensure(opt.key, `${opt.emoji} ${opt.label}`).events.push(e);
+    }
+  } else if (groupBy === 'tag') {
+    for (const e of events) {
+      if (e.tags.length === 0) {
+        ensure('untagged', '未标记').events.push(e);
+      } else {
+        for (const t of e.tags) {
+          ensure(`tag_${t}`, `#${t}`).events.push(e);
+        }
+      }
+    }
+  } else {
+    if (events.length > 0) {
+      ensure('all', '全部').events = events.slice();
+    }
+  }
+
+  const groups = Array.from(buckets.values());
+  groups.sort((a: EventGroup, b: EventGroup) => {
+    if (a.key === 'untagged') {
+      return 1;
+    }
+    if (b.key === 'untagged') {
+      return -1;
+    }
+    return b.events.length - a.events.length || a.key.localeCompare(b.key);
+  });
+  return groups;
+}
+
+/** 分组模式中文切换文案 */
+export function groupModeText(groupBy: string): string {
+  if (groupBy === 'category') {
+    return '按分类分组';
+  }
+  if (groupBy === 'tag') {
+    return '按标签分组';
+  }
+  return '不分组';
 }

@@ -433,6 +433,128 @@ const CHECKS = [
     }
   },
   {
+    id: 'leap-policy-supported',
+    name: '闰月策略三选一与未来 20 年换算表已接入',
+    run() {
+      const lunar = stripComments(read('entry/src/main/ets/model/LunarCalendar.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      if (lunar.indexOf("'leap-only'") < 0 || lunar.indexOf("'next-normal'") < 0
+        || lunar.indexOf('lunarBirthdayInYearWithPolicy') < 0) {
+        problems.push('农历引擎缺少闰月策略实现');
+      }
+      if (page.indexOf('LEAP_POLICY_OPTIONS') < 0 || page.indexOf('leapPreviewItems()') < 0) {
+        problems.push('编辑面板未接入闰月策略与未来换算表');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '闰月三策略与换算表齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'multi-lead-reminder',
+    name: '多档提前提醒双轨链路使用统一 leadDaysOf',
+    run() {
+      const model = stripComments(read('entry/src/main/ets/model/CountdownEvent.ets'));
+      const sched = stripComments(read('entry/src/main/ets/common/ReminderScheduler.ets'));
+      const cal = stripComments(read('entry/src/main/ets/common/CalendarReminder.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      if (model.indexOf('REMIND_LEAD_DAYS') < 0 || model.indexOf('export function leadDaysOf') < 0) {
+        problems.push('模型缺少提前量候选与推导函数');
+      }
+      if (sched.indexOf('leadDaysOf(item)') < 0 || cal.indexOf('leadDaysOf(item)') < 0) {
+        problems.push('代理提醒或日历兜底未使用统一提前量推导');
+      }
+      if (page.indexOf('REMIND_LEAD_OPTIONS') < 0 || page.indexOf('formLeadDays') < 0) {
+        problems.push('编辑面板未接入多档提前提醒');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '0/1/3/7/14/30 天提前量双轨一致' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'ics-import-export',
+    name: '.ics / .vcs 导入导出模块与入口齐备',
+    run() {
+      const problems = [];
+      if (!exists('entry/src/main/ets/model/CalendarImportExport.ets')) {
+        problems.push('缺少 CalendarImportExport 纯逻辑模块');
+      }
+      const backup = stripComments(read('entry/src/main/ets/common/DataBackup.ets'));
+      if (backup.indexOf('exportIcs') < 0 || backup.indexOf('importIcs') < 0) {
+        problems.push('DataBackup 未接入 .ics 读写');
+      }
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      if (page.indexOf("Button('导出 .ics')") < 0 || page.indexOf("Button('导入 .ics / .vcs')") < 0) {
+        problems.push('设置页缺少 .ics 导入导出入口');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '标准日历文件互通已接入' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'search-and-group',
+    name: '搜索扩展到标签/关联人且分组视图已接入',
+    run() {
+      const query = stripComments(read('entry/src/main/ets/model/EventQuery.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      if (query.indexOf('export function groupEvents') < 0 || query.indexOf('e.tags.some') < 0) {
+        problems.push('EventQuery 缺少标签分组或标签搜索');
+      }
+      if (page.indexOf('groupBy') < 0 || page.indexOf('eventGroups()') < 0
+        || page.indexOf('搜索名称/备注/标签/关联人') < 0) {
+        problems.push('页面未接入分组切换或扩展搜索提示');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '搜索与分组视图齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'relation-milestone',
+    name: '关系维度里程碑已接入模型与编辑面板',
+    run() {
+      const model = stripComments(read('entry/src/main/ets/model/CountdownEvent.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      if (model.indexOf('RELATION_MILESTONE_DAYS') < 0 || model.indexOf('item.relationPerson') < 0) {
+        problems.push('里程碑未支持关联人派生');
+      }
+      if (page.indexOf('formRelation') < 0 || page.indexOf('关联人') < 0) {
+        problems.push('编辑面板缺少关联人输入');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '关联人自动派生里程碑已接入' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
+    id: 'pc-responsive-layout',
+    name: 'PC/2in1 响应式窗口断点与最小尺寸已配置',
+    run() {
+      const mod = stripComments(read('entry/src/main/module.json5'));
+      const ability = stripComments(read('entry/src/main/ets/entryability/EntryAbility.ets'));
+      const page = stripComments(read('entry/src/main/ets/pages/Index.ets'));
+      const problems = [];
+      if (mod.indexOf('"2in1"') < 0) {
+        problems.push('module.json5 未声明 2in1');
+      }
+      if (ability.indexOf("on('windowSizeChange'") < 0 || ability.indexOf('setWindowLimits') < 0) {
+        problems.push('EntryAbility 未注册窗口尺寸监听或最小尺寸');
+      }
+      if (page.indexOf("@StorageLink('dmWideLayout')") < 0 || page.indexOf('wideLayout ?') < 0) {
+        problems.push('页面未消费宽屏断点');
+      }
+      return problems.length === 0
+        ? { ok: true, detail: '窗口断点、最小尺寸与宽屏布局齐备' }
+        : { ok: false, detail: problems.join('；') };
+    }
+  },
+  {
     id: 'release-artifact',
     name: '发布产物存在且命名字版本号',
     run(ctx) {

@@ -16,7 +16,14 @@ import {
   mergeCategories,
   remindTimeText,
   normalizeRemindHour,
-  normalizeRemindMinute
+  normalizeRemindMinute,
+  REMIND_LEAD_OPTIONS,
+  RemindLeadOption,
+  normalizeRemindLeadDays,
+  remindLeadText,
+  leadDaysOf,
+  normalizeTags,
+  RELATION_MILESTONE_DAYS
 } from '../model/CountdownEvent';
 import {
   HistoryEvent,
@@ -39,7 +46,10 @@ import {
   nextMilestoneText as buildNextMilestoneText,
   showMilestones as hasMilestones,
   badgeColor as pickBadgeColor,
-  todayMemories as pickTodayMemories
+  todayMemories as pickTodayMemories,
+  groupEvents as buildGroups,
+  groupModeText,
+  EventGroup
 } from '../model/EventQuery';
 import { DateSelection, stepSelection, calcDateRange } from '../model/DateStepper';
 import {
@@ -49,7 +59,13 @@ import {
   lunarSelectionToSolar,
   lunarSelectionFromSolar,
   stepLunarSelection,
-  LunarSelection
+  LunarSelection,
+  LEAP_POLICY_OPTIONS,
+  LeapPolicyOption,
+  leapPolicyText,
+  lunarBirthdayInYearWithPolicy,
+  lunarLeapPreview,
+  LeapPreviewItem
 } from '../model/LunarCalendar';
 import { EventStore } from '../common/EventStore';
 import {
@@ -89,22 +105,11 @@ interface ChipParam {
   emoji: string;
 }
 
-interface RemindOption {
-  key: number;
-  label: string;
-}
-
 interface CalcParam {
   dateA: string;
   dateB: string;
   days: string;
 }
-
-const REMIND_OPTIONS: RemindOption[] = [
-  { key: 0, label: '不提醒' },
-  { key: 1, label: '当天提醒' },
-  { key: 2, label: '提前1天' }
-];
 
 @Entry
 @Component
@@ -121,6 +126,7 @@ struct Index {
   @State formCategory: string = 'birthday';
   @State formRepeat: boolean = false;
   @State formRemind: number = 0;
+  @State formLeadDays: number = 0;       // v1.5.0：提前提醒天数 0/1/3/7/14/30
   // v1.4.0：自定义提醒时间（默认 09:00）
   @State formRemindHour: number = 9;
   @State formRemindMinute: number = 0;
@@ -171,6 +177,12 @@ struct Index {
   @State selLunarYear: number = new Date().getFullYear() - 30;
   @State selLunarMonth: number = 1;
   @State selLunarDay: number = 1;
+  // v1.5.0：闰月策略、关联人、标签、分组与 PC 宽屏断点
+  @State formLeapPolicy: string = 'normal-month';
+  @State formRelation: string = '';
+  @State formTags: string = '';
+  @State groupBy: string = 'none';
+  @StorageLink('dmWideLayout') wideLayout: boolean = false;
   private context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
   private privacyUrl: string = 'https://tangcan.github.io/daysmatter-harmonyos/privacy';
   private pinTimer: number = -1;
@@ -323,6 +335,28 @@ struct Index {
     return filterAndSort(this.events, this.filter, this.keyword, this.sortBy);
   }
 
+  /** 分组视图（v1.5.0）：按分类/标签聚合已过滤排序的事件 */
+  eventGroups(): EventGroup[] {
+    return buildGroups(this.visibleEvents(), this.groupBy, this.customCats);
+  }
+
+  groupLabel(): string {
+    return groupModeText(this.groupBy);
+  }
+
+  /** 闰月策略未来 20 年公历换算表（农历模式下展示） */
+  leapPreviewItems(): LeapPreviewItem[] {
+    if (this.formCalendar !== 1 || this.selLunarMonth < 1 || this.selLunarMonth > 12) {
+      return [];
+    }
+    return lunarLeapPreview(this.selLunarMonth, this.selLunarDay, this.formLeapPolicy,
+      false, new Date().getFullYear(), 20);
+  }
+
+  leapPolicyLabel(): string {
+    return leapPolicyText(this.formLeapPolicy);
+  }
+
   summaryText(): string {
     return buildSummaryText(this.events);
   }
@@ -375,9 +409,13 @@ struct Index {
         updated.category = this.formCategory;
         updated.note = this.formNote.trim();
         updated.repeatYearly = this.formRepeat;
-        updated.remindMode = this.formRemind;
+        updated.remindMode = this.formRemind > 0 ? (this.formLeadDays > 0 ? 2 : 1) : 0;
+        updated.remindLeadDays = normalizeRemindLeadDays(this.formLeadDays);
         updated.remindHour = normalizeRemindHour(this.formRemindHour);
         updated.remindMinute = normalizeRemindMinute(this.formRemindMinute);
+        updated.lunarLeapPolicy = this.formLeapPolicy;
+        updated.relationPerson = this.formRelation.trim().slice(0, 24);
+        updated.tags = normalizeTags(this.formTags);
         updated.reminderId = 0;
         updated.calendarEventId = 0;
         this.applyCalendarFields(updated);
@@ -391,9 +429,13 @@ struct Index {
       e.category = this.formCategory;
       e.note = this.formNote.trim();
       e.repeatYearly = this.formRepeat;
-      e.remindMode = this.formRemind;
+      e.remindMode = this.formRemind > 0 ? (this.formLeadDays > 0 ? 2 : 1) : 0;
+      e.remindLeadDays = normalizeRemindLeadDays(this.formLeadDays);
       e.remindHour = normalizeRemindHour(this.formRemindHour);
       e.remindMinute = normalizeRemindMinute(this.formRemindMinute);
+      e.lunarLeapPolicy = this.formLeapPolicy;
+      e.relationPerson = this.formRelation.trim().slice(0, 24);
+      e.tags = normalizeTags(this.formTags);
       e.pinned = false;
       e.createdAt = Date.now();
       this.applyCalendarFields(e);
@@ -433,7 +475,7 @@ struct Index {
     });
   }
 
-  /** 提醒实际触发日的中文文案（提前1天模式回退一天），供保存提示使用 */
+  /** 提醒实际触发日的中文文案（按提前天数回退），供保存提示使用 */
   private remindDateLabel(item: CountdownEvent): string {
     const parts = effectiveDate(item).split('-');
     if (parts.length !== 3) {
@@ -443,8 +485,9 @@ struct Index {
     const m = Number(parts[1]);
     const d = Number(parts[2]);
     const date = new Date(y, m - 1, d);
-    if (item.remindMode === 2) {
-      date.setDate(date.getDate() - 1);
+    const lead = leadDaysOf(item);
+    if (lead > 0) {
+      date.setDate(date.getDate() - lead);
     }
     return `${date.getMonth() + 1}月${date.getDate()}日`;
   }
@@ -476,8 +519,12 @@ struct Index {
     this.formCategory = 'birthday';
     this.formRepeat = false;
     this.formRemind = 0;
+    this.formLeadDays = 0;
     this.formRemindHour = 9;
     this.formRemindMinute = 0;
+    this.formLeapPolicy = 'normal-month';
+    this.formRelation = '';
+    this.formTags = '';
     this.formCalendar = 0;
     this.resetLunarSelToToday();
     this.pickedDate = new Date();
@@ -491,9 +538,13 @@ struct Index {
     this.formNote = item.note;
     this.formCategory = item.category;
     this.formRepeat = item.repeatYearly;
-    this.formRemind = item.remindMode;
+    this.formRemind = item.remindMode > 0 ? 1 : 0;
+    this.formLeadDays = leadDaysOf(item);
     this.formRemindHour = normalizeRemindHour(item.remindHour);
     this.formRemindMinute = normalizeRemindMinute(item.remindMinute);
+    this.formLeapPolicy = item.lunarLeapPolicy;
+    this.formRelation = item.relationPerson;
+    this.formTags = item.tags.join('，');
     this.formCalendar = item.calendarType === 1 ? 1 : 0;
     if (this.formCalendar === 1 && item.lunarMonth >= 1 && item.lunarDay >= 1) {
       const bornLunar = lunarSelectionFromSolar(Number(item.targetDate.substring(0, 4)),
@@ -837,18 +888,44 @@ struct Index {
       this.backupMsg = msg;
       if (msg.startsWith('导入完成')) {
         await this.reload();
-        // 导入后按新模式重排全部提醒（代理提醒优先，受管控降级日历）
-        for (const e of this.events) {
-          if (e.remindMode > 0) {
-            await ReminderScheduler.cancelAll(this.context, e);
-            await ReminderScheduler.scheduleWithFallback(this.context, e);
-          }
-        }
-        await EventStore.save(this.context, this.events);
+        await this.rescheduleAll();
       }
     } catch (err) {
       this.backupMsg = '导入失败，请重试';
     }
+  }
+
+  async exportIcsAll(): Promise<void> {
+    try {
+      this.backupMsg = await DataBackup.exportIcs(this.context, this.events);
+    } catch (err) {
+      this.backupMsg = '导出 .ics 失败，请重试';
+    }
+  }
+
+  async importIcsAll(): Promise<void> {
+    try {
+      const msg = await DataBackup.importIcs(this.context);
+      this.backupMsg = msg;
+      if (msg.startsWith('导入完成')) {
+        await this.reload();
+        await this.rescheduleAll();
+      }
+    } catch (err) {
+      this.backupMsg = '导入 .ics 失败，请重试';
+    }
+  }
+
+  /** 批量导入后按新数据重排全部提醒（代理提醒优先，受管控降级日历） */
+  private async rescheduleAll(): Promise<void> {
+    for (const e of this.events) {
+      if (e.remindMode > 0) {
+        await ReminderScheduler.cancelAll(this.context, e);
+        await ReminderScheduler.scheduleWithFallback(this.context, e);
+      }
+    }
+    await EventStore.save(this.context, this.events);
+    await CardSync.updateAllCards(this.context, this.events);
   }
 
   runCalc(): void {
@@ -1079,7 +1156,7 @@ struct Index {
   }
 
   build() {
-    Stack({ alignContent: Alignment.BottomEnd }) {
+    Stack({ alignContent: this.wideLayout ? Alignment.Bottom : Alignment.BottomEnd }) {
       Column() {
         // ---------- 顶部标题 + 工具条 ----------
         Row() {
@@ -1135,12 +1212,25 @@ struct Index {
             .onClick(() => {
               this.sortBy = this.sortBy === 'date' ? 'created' : 'date';
             })
+          Text(this.groupLabel())
+            .fontSize(13)
+            .fontColor('#2B6CB0')
+            .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+            .onClick(() => {
+              if (this.groupBy === 'none') {
+                this.groupBy = 'category';
+              } else if (this.groupBy === 'category') {
+                this.groupBy = 'tag';
+              } else {
+                this.groupBy = 'none';
+              }
+            })
         }
         .width('100%')
         .padding({ left: 20, right: 12, top: 16, bottom: 4 })
 
         if (this.showSearch) {
-          TextInput({ placeholder: '搜索名称或备注', text: this.keyword })
+          TextInput({ placeholder: '搜索名称/备注/标签/关联人', text: this.keyword })
             .height(40)
             .placeholderColor('#666666')
             .placeholderFont({ size: 14 })
@@ -1207,7 +1297,7 @@ struct Index {
           .width('100%')
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-        } else {
+        } else if (this.groupBy === 'none') {
           List({ space: 10 }) {
             ForEach(this.visibleEvents(), (item: CountdownEvent) => {
               ListItem() {
@@ -1219,6 +1309,33 @@ struct Index {
           .layoutWeight(1)
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 8 })
+        } else {
+          Scroll() {
+            Column({ space: 14 }) {
+              ForEach(this.eventGroups(), (g: EventGroup) => {
+                Column({ space: 6 }) {
+                  Row() {
+                    Text(g.label)
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#1F2328')
+                    Blank()
+                    Text(`${g.events.length} 个`)
+                      .fontSize(11)
+                      .fontColor('#8A8F98')
+                  }
+                  .width('100%')
+                  ForEach(g.events, (item: CountdownEvent) => {
+                    this.EventCard(item)
+                  }, (item: CountdownEvent) => `${g.key}-${item.id}`)
+                }
+                .width('100%')
+              }, (g: EventGroup) => g.key)
+            }
+            .padding({ left: 16, right: 16, top: 4, bottom: 8 })
+          }
+          .layoutWeight(1)
+          .width('100%')
         }
 
         Row() {
@@ -1233,7 +1350,7 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .padding({ top: 6, bottom: 10 })
       }
-      .width('100%')
+      .width(this.wideLayout ? '72%' : '100%')
       .height('100%')
       .backgroundColor('#F5F6F8')
 
@@ -1433,7 +1550,7 @@ struct Index {
 
   @Builder
   EditPanel() {
-    Stack({ alignContent: Alignment.Bottom }) {
+    Stack({ alignContent: this.wideLayout ? Alignment.Bottom : Alignment.Bottom }) {
       Column()
         .width('100%')
         .height('100%')
@@ -1583,6 +1700,80 @@ struct Index {
               .onChange((value: string) => {
                 this.formNote = value;
               })
+
+            // 闰月策略与未来 20 年换算表（v1.5.0，仅农历模式显示）
+            if (this.formCalendar === 1) {
+              Column({ space: 6 }) {
+                Row() {
+                  Text('闰月策略')
+                    .fontSize(13)
+                    .fontColor('#666666')
+                    .width(64)
+                  Flex({ wrap: FlexWrap.Wrap }) {
+                    ForEach(LEAP_POLICY_OPTIONS, (o: LeapPolicyOption) => {
+                      Text(o.label)
+                        .fontSize(12)
+                        .fontColor(o.key === this.formLeapPolicy ? '#FFFFFF' : '#333333')
+                        .backgroundColor(o.key === this.formLeapPolicy ? '#2B6CB0' : '#F1F3F5')
+                        .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                        .borderRadius(12)
+                        .margin({ right: 6, bottom: 4 })
+                        .onClick(() => {
+                          this.formLeapPolicy = o.key;
+                        })
+                    }, (o: LeapPolicyOption) => o.key)
+                  }
+                  .layoutWeight(1)
+                }
+                .width('100%')
+                Text(`未来 20 年（${this.leapPolicyLabel()}）共 ${this.leapPreviewItems().length} 次`)
+                  .fontSize(11)
+                  .fontColor('#8A8F98')
+                Scroll() {
+                  Row({ space: 6 }) {
+                    ForEach(this.leapPreviewItems(), (p: LeapPreviewItem) => {
+                      Text(`${p.year} · ${p.solar.substring(5)}${p.leapYear ? ' 闰' : ''}`)
+                        .fontSize(11)
+                        .fontColor('#2B6CB0')
+                        .backgroundColor('#E6F0FA')
+                        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                        .borderRadius(10)
+                    }, (p: LeapPreviewItem) => p.year.toString())
+                  }
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .width('100%')
+                .height(32)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            }
+
+            // 关联人与标签（v1.5.0）
+            TextInput({ placeholder: '关联人（可选），如：妈妈 / 小明，自动派生里程碑', text: this.formRelation })
+              .height(44)
+              .placeholderColor('#666666')
+              .placeholderFont({ size: 14 })
+              .fontColor('#1F2328')
+              .backgroundColor('#F1F3F5')
+              .borderRadius(10)
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string) => {
+                this.formRelation = value;
+              })
+
+            TextInput({ placeholder: '标签（可选），多个用逗号分隔，如：家人，旅行', text: this.formTags })
+              .height(44)
+              .placeholderColor('#666666')
+              .placeholderFont({ size: 14 })
+              .fontColor('#1F2328')
+              .backgroundColor('#F1F3F5')
+              .borderRadius(10)
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string) => {
+                this.formTags = value;
+              })
           }
           .width('100%')
         }
@@ -1624,24 +1815,36 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
-            Row({ space: 6 }) {
-              ForEach(REMIND_OPTIONS, (o: RemindOption) => {
-                Text(o.label)
-                  .fontSize(12)
-                  .fontColor(this.formRemind === o.key ? '#FFFFFF' : '#333333')
-                  .backgroundColor(this.formRemind === o.key ? '#2B6CB0' : '#F1F3F5')
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .onClick(() => {
-                    this.formRemind = o.key;
-                  })
-              }, (o: RemindOption) => o.key.toString())
-            }
+            Toggle({ type: ToggleType.Switch, isOn: this.formRemind > 0 })
+              .selectedColor('#2B6CB0')
+              .onChange((isOn: boolean) => {
+                this.formRemind = isOn ? 1 : 0;
+              })
           }
           .width('100%')
 
-          // 提醒时间选择行：仅开启提醒时显示，点击弹出系统时间选择器
+          // 提前提醒档位（v1.5.0）与自定义时间：仅开启提醒时显示
           if (this.formRemind > 0) {
+            Scroll() {
+              Row({ space: 6 }) {
+                ForEach(REMIND_LEAD_OPTIONS, (o: RemindLeadOption) => {
+                  Text(o.label)
+                    .fontSize(12)
+                    .fontColor(this.formLeadDays === o.days ? '#FFFFFF' : '#333333')
+                    .backgroundColor(this.formLeadDays === o.days ? '#2B6CB0' : '#F1F3F5')
+                    .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                    .borderRadius(12)
+                    .onClick(() => {
+                      this.formLeadDays = o.days;
+                    })
+                }, (o: RemindLeadOption) => o.days.toString())
+              }
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+            .align(Alignment.Start)
+
             Row() {
               Text('提醒时间')
                 .fontSize(13)
@@ -1678,7 +1881,7 @@ struct Index {
             this.saveEvent();
           })
       }
-      .width('100%')
+      .width(this.wideLayout ? '68%' : '100%')
       .padding({ left: 16, right: 16, top: 16, bottom: 24 })
       .backgroundColor(Color.White)
       .borderRadius({ topLeft: 18, topRight: 18 })
@@ -2223,6 +2426,27 @@ struct Index {
             .fontColor('#333333')
             .onClick(() => {
               this.importAll();
+            })
+        }
+        .width('100%')
+
+        // 系统日历互通（v1.5.0）
+        Row({ space: 10 }) {
+          Button('导出 .ics')
+            .layoutWeight(1)
+            .height(40)
+            .backgroundColor('#E6F0FA')
+            .fontColor('#2B6CB0')
+            .onClick(() => {
+              this.exportIcsAll();
+            })
+          Button('导入 .ics / .vcs')
+            .layoutWeight(1)
+            .height(40)
+            .backgroundColor('#E6F0FA')
+            .fontColor('#2B6CB0')
+            .onClick(() => {
+              this.importIcsAll();
             })
         }
         .width('100%')

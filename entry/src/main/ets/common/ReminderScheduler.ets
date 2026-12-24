@@ -14,7 +14,7 @@ import { notificationManager } from '@kit.NotificationKit';
 import { common } from '@kit.AbilityKit';
 import type { BusinessError } from '@kit.BasicServicesKit';
 import {
-  CountdownEvent, effectiveDate, daysToEvent,
+  CountdownEvent, effectiveDate, daysToEvent, leadDaysOf, remindLeadText,
   normalizeRemindHour, normalizeRemindMinute
 } from '../model/CountdownEvent';
 import { CalendarReminder, isAgentReminderRestricted } from './CalendarReminder';
@@ -85,10 +85,11 @@ export class ReminderScheduler {
     if (Number.isNaN(ty) || Number.isNaN(tm) || Number.isNaN(td)) {
       return 0;
     }
-    // 提前 1 天模式
-    if (item.remindMode === 2) {
+    // 多档提前提醒（v1.5.0）：0/1/3/7/14/30 天，旧 remindMode=2 推导为 1 天
+    const lead = leadDaysOf(item);
+    if (lead > 0) {
       const base = new Date(ty, tm - 1, td);
-      base.setDate(base.getDate() - 1);
+      base.setDate(base.getDate() - lead);
       ty = base.getFullYear();
       tm = base.getMonth() + 1;
       td = base.getDate();
@@ -116,7 +117,11 @@ export class ReminderScheduler {
         minute: rm
       },
       title: `${item.name}`,
-      content: item.remindMode === 2 ? `明天就是「${item.name}」了，记得那天` : `「${item.name}」，记得那天`
+      content: lead === 1
+        ? `明天就是「${item.name}」了，记得那天`
+        : (lead > 0
+          ? `${remindLeadText(lead)}就是「${item.name}」，记得那天`
+          : `「${item.name}」，记得那天`)
     };
     // 仅公历每年重复使用系统年度 repeat。农历生日每年公历日不同，固定 repeat 会导致
     // 第二年起在错误日期提醒，因此农历重复不设 repeat，改由 reconcile 按年重排。
